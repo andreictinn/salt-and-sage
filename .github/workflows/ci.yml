@@ -1,0 +1,25 @@
+name: Salt & Sage CI (<60s Quality Gate)
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**", "config/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Lint, Format & Strict Typecheck
+        run: npm run check
+      - name: Deterministic Unit & Poka-Yoke Validator Tests
+        run: npm test
+      - name: Production Vite + Workbox PWA Build
+        run: npm run build
