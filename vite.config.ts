@@ -3,13 +3,17 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+declare const process: { env: Record<string, string | undefined> };
+const basePath = process.env.VITE_BASE_PATH ?? "/";
+
 export default defineConfig({
+  base: basePath,
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["icon.svg"],
+      includeAssets: ["icon.svg", "icon-192.png", "icon-512.png"],
       manifest: {
         name: "Salt & Sage",
         short_name: "Salt & Sage",
@@ -18,17 +22,37 @@ export default defineConfig({
         theme_color: "#276749",
         background_color: "#fbf6f0",
         display: "standalone",
-        start_url: "/",
+        orientation: "any",
+        scope: basePath,
+        start_url: basePath,
         icons: [
           {
-            src: "/icon.svg",
+            src: `${basePath}icon-192.png`,
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: `${basePath}icon-512.png`,
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: `${basePath}icon-512.png`,
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
+          },
+          {
+            src: `${basePath}icon.svg`,
             sizes: "any",
             type: "image/svg+xml",
-            purpose: "any maskable",
+            purpose: "any",
           },
         ],
         share_target: {
-          action: "/?share=1",
+          action: `${basePath}?share=1`,
           method: "GET",
           params: {
             title: "title",
@@ -39,10 +63,10 @@ export default defineConfig({
       },
       workbox: {
         cleanupOutdatedCaches: true,
-        globPatterns: ["**/*.{js,css,html,svg,json}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,json}"],
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.startsWith("/api/"),
+            urlPattern: ({ url }) => url.pathname.includes("/api/"),
             handler: "NetworkFirst",
             options: {
               cacheName: "salt-sage-api-v1",

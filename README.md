@@ -1,9 +1,12 @@
 # Salt & Sage 🌿🧂
 
 [![Salt & Sage CI](https://github.com/andreictinn/salt-and-sage/actions/workflows/ci.yml/badge.svg)](https://github.com/andreictinn/salt-and-sage/actions/workflows/ci.yml)
+[![Live PWA](https://img.shields.io/badge/Live%20WebAPK-andreictinn.github.io%2Fsalt--and--sage-276749)](https://andreictinn.github.io/salt-and-sage/)
 ![TypeScript Strict](https://img.shields.io/badge/TypeScript-5.8%20Strict-3178C6)
 ![Stack](https://img.shields.io/badge/PWA-Vite%20%2B%20React%2019%20%2B%20Workbox-276749)
 ![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)
+
+> **Live Installable PWA (Desktop & Android WebAPK):** **https://andreictinn.github.io/salt-and-sage/**
 
 **Salt & Sage** is an offline-first, contract-driven culinary discovery, **Split-Pan** meal-prep, and UK supermarket PWA built for a mixed **omnivore + vegan** household in Manchester, UK—designed across a two-device Android workflow (**Pixel 11 Pro** in zero-signal supermarket aisles + **Android Tablet** in countertop Split-Screen Cook Mode) at **£0.00/month** operating cost.
 
@@ -104,6 +107,7 @@ Copy [`.env.example`](./.env.example) to `.dev.vars` (local Cloudflare Wrangler)
 - [ADR 002: Turso libSQL (Zero ORM) + Dexie IndexedDB Outbox Sync](./docs/adr/002-turso-libsql-and-dexie-offline-sync.md)
 - [ADR 003: Direct `@google/genai` SDK + Prompts as Versioned Data](./docs/adr/003-direct-genai-sdk-and-prompts-as-data.md)
 - [ADR 004: Contextual Split-Pan Dietary & Poka-Yoke Recipe Gates](./docs/adr/004-split-pan-contextual-dietary-gates.md)
+- [ADR 005: Dual Deployment — Instant GitHub Pages PWA + Cloudflare Pages Edge](./docs/adr/005-dual-github-pages-and-cloudflare-deployment.md)
 
 ---
 
