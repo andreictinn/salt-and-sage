@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://salt-and-sage.local/schemas/recipe.v1.json",
+  "title": "SaltAndSageRecipeV1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "title",
+    "cuisine",
+    "cravingTags",
+    "dinersMode",
+    "sourceType",
+    "isBatchFriendly",
+    "fridgeLifeDays",
+    "freezerFriendly",
+    "batchKeepSeparateNote",
+    "reheatInstructions",
+    "prepTimeMins",
+    "defaultPortions",
+    "equipment",
+    "ingredients",
+    "miseEnPlace",
+    "steps"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 3 },
+    "cuisine": { "type": "string", "minLength": 2 },
+    "heroEmoji": { "type": "string" },
+    "cravingTags": { "type": "array", "items": { "type": "string" } },
+    "dinersMode": { "enum": ["just_me", "both_of_us", "partner_vegan"] },
+    "sourceType": { "enum": ["ai_generated", "web_curated", "share_sheet_clipped"] },
+    "sourceUrl": { "type": "string", "pattern": "^https://" },
+    "isBatchFriendly": { "type": "boolean" },
+    "fridgeLifeDays": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "freezerFriendly": { "type": "boolean" },
+    "batchKeepSeparateNote": { "type": "string", "minLength": 5 },
+    "reheatInstructions": { "type": "string", "minLength": 5 },
+    "prepTimeMins": { "type": "integer", "minimum": 5, "maximum": 360 },
+    "defaultPortions": { "type": "integer", "minimum": 1, "maximum": 12 },
+    "equipment": { "type": "array", "items": { "type": "string" } },
+    "ingredients": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["cofidId", "ukIngredientName", "rawWeightGrams", "ukPackSizeHint", "role"],
+        "properties": {
+          "cofidId": { "type": "string", "minLength": 1 },
+          "ukIngredientName": { "type": "string", "minLength": 1 },
+          "rawWeightGrams": { "type": "number", "exclusiveMinimum": 0 },
+          "ukPackSizeHint": { "type": "string", "minLength": 1 },
+          "role": { "enum": ["shared_base", "omnivore_split", "vegan_split"] }
+        }
+      }
+    },
+    "miseEnPlace": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string", "minLength": 8 }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": [
+          "detailedInstruction",
+          "quickRecap",
+          "heatAndPanCue",
+          "sensoryDonenessCue",
+          "timerSeconds"
+        ],
+        "properties": {
+          "detailedInstruction": { "type": "string", "minLength": 15 },
+          "quickRecap": { "type": "string", "minLength": 8 },
+          "heatAndPanCue": { "type": "string", "minLength": 4 },
+          "sensoryDonenessCue": { "type": "string", "minLength": 4 },
+          "partnerSplitNote": { "type": "string" },
+          "timerSeconds": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}
