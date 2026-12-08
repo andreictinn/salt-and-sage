@@ -1,38 +1,33 @@
-# Salt & Sage — Project Context & Architectural Decisions
+# Salt & Sage — Project Context & Handoff State
 
-> Reference summary from initial discovery ([AI Recipe and Health App Research](conversation://6066c5b3-0223-44e6-a358-9adcd06abac9)) and **Cooking App** workspace alignment.
+> Canonical handoff document for the **Cooking App** (`Salt & Sage`) workspace. Governed by [AGENTS.md](./AGENTS.md).
 
-## 1. App Identity & Device Setup
-- **App Name:** **Salt & Sage**
-- **Boot Behaviour:** **No first-run onboarding wizard.** Launches straight into pre-configured household defaults (Manchester UK, equipment, dietary locks, and initial Taste Profile), with all preferences editable anytime inside **Customise Studio** and **Taste & Locks**.
-- **Devices:** 100% Android two-device setup:
-  - **Pixel 11 Pro (Out & About):** Supermarket shopping list (`IndexedDB` + Service Worker offline mode for zero-signal supermarket aisles) + Android native Share-Sheet recipe URL clipping + quick meal rating.
-  - **Android Tablet (Home Wi-Fi Only):** Couch weekly browsing/stats + Landscape Split-Screen Countertop Cook Mode (`navigator.wakeLock` Screen Wake Lock + inline scaled metric quantities + step countdown timers).
-- **Location & Localisation:** **Manchester, UK**
-  - Metric units (`g`, `ml`), `°C fan` oven temperatures, UK culinary terms (*coriander, courgette, aubergine, spring onion, mince, passata*), and UK supermarket pack sizes (`400g` tins, `500g` mince, `600g` thigh fillets, `280g` extra-firm tofu).
-  - Local supermarkets: **ALDI, Lidl, ASDA (1.0× price baseline), Tesco, M&S**.
+## 1. Live Links & Tooling Status
+- **Public GitHub Repo:** `https://github.com/andreictinn/salt-and-sage` (Release `v0.1.0` published; `<60s` GitHub Actions CI green).
+- **Live Installable HTTPS WebAPK:** `https://andreictinn.github.io/salt-and-sage/` (auto-deployed via `.github/workflows/deploy-pages.yml`).
+- **Local PC Tooling Installed & Ready:**
+  - Node.js (`v26.14`), `npm`, `git`, and `gh` (authenticated as `andreictinn`).
+  - Official Google **Android CLI**: `C:\Users\Andrei\AppData\AndroidCLI\android.exe`
+  - **Android SDK `platform-tools` (`adb`)**: `C:\Users\Andrei\AppData\Local\Android\Sdk\platform-tools\adb.exe`
 
-## 2. Household Dietary Rules & Mixed Omnivore + Vegan Engine
-- **Permanent No-Seafood Protein Lock (`noFishOrSeafoodProteins = true`):**
-  - **Strictly NO fish, seafood, shellfish, prawns, salmon, cod, tuna, or whole seafood items.**
-  - **Sauces & Pastes Nuance:** Condiments/pastes containing fermented/trace seafood (e.g. Thai red/green curry paste with shrimp paste, fish sauce, oyster sauce, Worcestershire sauce) **ARE completely fine when cooking `👤 Just Me`**, and are **only auto-swapped to vegan equivalents** when **`👩‍❤️‍👨 Both of Us`** or **`🌱 Partner [Vegan]`** is selected!
-- **Mixed-Household `Who's Eating?` Support (`👤 Just Me` · `👩‍❤️‍👨 Both of Us` · `🌱 Partner [Vegan]`):**
-  1. **Split-Pan Shared Meals (1 Base, 2 Proteins):** Shared aromatic/grain/veg base cooked once, with explicit **`🔀 Partner Split`** markers in Cook Mode where proteins or cold toppings diverge (e.g. chicken thighs / halloumi + Greek yoghurt for Andrei vs extra-firm tofu / crispy chickpeas + oat/coconut yoghurt or tahini for Partner).
-  2. **100% Vegan Household Dishes:** Naturally high-protein plant-based dishes cooked in a single shared pan with zero splitting.
-  3. **Dual Macros & Smart Split Shopping:** Calculates separate per-portion macros (Omnivore portion vs Vegan portion) and automatically splits supermarket pack quantities (e.g. smaller meat pack + ALDI Plant Menu / ASDA Tofoo block + plant dairy swaps).
-  4. **Partner Verdict Chip:** Optional post-meal chip (`😍 Both Loved` / `🙂 Partner Liked` / `👤 Solo Prep Only`) to surface **Household S-Tier** favourites on shared dinner nights.
-- **High Discovery + 30-Day Repeat Cooldown:**
-  - ~75–80% fresh dish discovery + **Beli-style Pairwise Ranked Cookbook (`S / A / B / C` tiers + `#1..#N` leaderboard)**.
-  - **Hard 30-Day Cooldown:** Any cooked recipe is locked out of automatic proactive suggestions for 30 days (`lastCookedAt`).
+## 2. Household Identity & Hard Invariants
+- **App Name:** **Salt & Sage** (boots straight into household defaults — no first-run onboarding wizard).
+- **Two-Device Android Setup:** **Pixel 11 Pro** (offline supermarket aisles + Share-Sheet URL clipping) + **Home Android Tablet** (landscape Split-Screen Chef Cook Mode + Screen Wake Lock).
+- **Manchester UK Localisation:** Metric (`g`, `ml`), `°C fan`, UK terms (*courgette, aubergine, coriander, spring onion, mince*), UK salt (`g`), and ASDA `1.0×` pack pricing across **ALDI, Lidl, ASDA, Tesco, M&S**.
+- **Contextual Dietary & `Who's Eating?` Rules:**
+  - **Permanent Ban:** Zero whole fish, seafood, shellfish, prawns, salmon, cod, tuna, or anchovy fillets across all modes.
+  - `just_me` (Andrei): Fermented/trace seafood sauces (Thai red/green curry paste with shrimp paste, fish sauce, oyster sauce, Worcestershire) ARE allowed.
+  - `both_of_us` (Split-Pan) & `partner_vegan` (Partner): Shared bases MUST be 100% vegan (auto-swapping sauces) with explicit `partnerSplitNote` where proteins/toppings diverge and dual per-diner CoFID macro calculations.
+- **30-Day Repeat Cooldown:** Cooked recipes are locked out of proactive suggestions for 30 days (`lastCookedAt`).
 
-## 3. Nutrition, Costing & Infrastructure (£0 Running Cost)
-- **Nutrition Engine:** Deterministic **UK CoFID (McCance & Widdowson)** bundled in DB + **Open Food Facts UK** (`kcal, Protein, Carbs, Sugars, Fat, Saturates, Fibre, Salt in g`) + automatic **Weekly 30-Plants** counter.
-- **Costing Engine (`src/lib/costing/uk-supermarkets.ts`):** Rough recipe & per-portion cost (`£`) anchored to **ASDA prices**, switchable across **ALDI / Lidl / ASDA / Tesco / M&S**, with discounter speciality-ingredient warnings + swaps and takeaway savings calculations.
-- **Cloud Sync DB:** **Turso (`libSQL` / SQLite)** Free Tier (£0/month, never pauses or sleeps after inactivity).
-- **Pluggable AI Layer:** Unified Vercel AI SDK adapter (`src/lib/ai/provider.ts`) defaulting to **Google Gemini** (`aistudio.google.com` £0 Free Tier) with 1-click switching to **Anthropic Claude** or **OpenAI ChatGPT**.
-
-## 4. Locked v2 Kitchen Studio UX Features
-1. **Customisable Kitchen Studio UI:** 5 selectable themes (*Terracotta Bistro, Midnight Izakaya, Manchester Botanical, Street-Food Pop, M&S Editorial*), custom badge/header, card density toggle, pinnable Home widgets, **🎲 Spin/Shuffle Slot**, and craving filter pills. *(Fine-tuning colours planned once installed on phone.)*
-2. **Chef-Grade Cooking Steps:** Upfront *"Before You Turn On the Hob"* (*mise en place* knife cuts & bowl mixes) + sensory step-by-step guidance + **`🔀 Partner Split`** callouts + `Detailed Chef Guide ↔ Quick Recap` toggle.
-3. **Two-Stage Shopping List:** **`🏠 Have at Home`** sweep (deducts pack cost from today's till total) separate from **`🛒 In Trolley`** ticks.
-4. **Multi-Horizon Stats + Cost Analytics:** Filterable by **`Day` · `Week` · `Month` · `All-Time Totals`** (`◀ Older / Newer ▶`) across macros, cook counts, 30-Plants, estimated grocery spend (`£`), avg `£/portion`, and estimated `£` saved vs takeaways.
+## 3. Next Session Handoff Queue (Pick Up Here)
+1. **USB Pixel 11 Pro WebAPK Install & Live Error Audit:**
+   - Connect Pixel 11 Pro with USB Debugging enabled → run `adb devices -l` → launch `https://andreictinn.github.io/salt-and-sage/` in Chrome via `adb`, verify native WebAPK minting (`192px`/`512px` PNG icons, Workbox `sw.js`, zero console/`logcat` errors), and test Aeroplane-mode offline startup.
+2. **Milestone M1.5 — On-Device Polish & Local Dexie Hydration:**
+   - Persist full lineup, cooked logs, custom shop extras, and shopping statuses across reloads in `Dexie` (`src/lib/storage/localDb.ts`).
+   - Add interactive **Beli-style Pairwise Rank Duel Modal**, **`◀ Older / Newer ▶` Stats period stepping**, and on-phone theme colour tuning in `src/App.tsx`.
+3. **Milestone M2 — Live Cloudflare Pages + Turso + Gemini Edge Wiring (`£0/mo`):**
+   - Provision free Turso DB (`src/db/schema.sql`), `GEMINI_API_KEY`, and `HOUSEHOLD_SYNC_TOKEN` on Cloudflare Pages.
+   - Connect live Android Share-Sheet (`/?share=1` → `/api/clip`), `"✨ Generate Fresh Dish"` (`/api/generate`), and two-device background outbox sync (`/api/sync`).
+4. **Milestone M3 — Garmin Fenix 8 + Mood Closed Loop (`garmin-sync/`):**
+   - Daily mood/energy check-ins + scheduled Python 3.12 (`uv` + `python-garminconnect`) worker syncing Fenix 8 Body Battery, HRV, Sleep, and active kcal into Turso.
