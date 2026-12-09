@@ -23,9 +23,9 @@
 ## 3. Next Session Handoff Queue (Pick Up Here)
 1. **USB Pixel 11 Pro WebAPK Install & Live Error Audit:**
    - Connect Pixel 11 Pro with USB Debugging enabled → run `adb devices -l` → launch `https://andreictinn.github.io/salt-and-sage/` in Chrome via `adb`, verify native WebAPK minting (`192px`/`512px` PNG icons, Workbox `sw.js`, zero console/`logcat` errors), and test Aeroplane-mode offline startup.
-2. **Milestone M1.5 — On-Device Polish & Local Dexie Hydration:**
-   - Persist full lineup, cooked logs, custom shop extras, and shopping statuses across reloads in `Dexie` (`src/lib/storage/localDb.ts`).
-   - Add interactive **Beli-style Pairwise Rank Duel Modal**, **`◀ Older / Newer ▶` Stats period stepping**, and on-phone theme colour tuning in `src/App.tsx`.
+2. **Milestone M1.5 — On-Device Polish & Local Dexie Hydration (✅ Completed):**
+   - Full Dexie `v2` persistence & hydration for recipes (`mergeSeedRecipes`), lineup, cooked logs, custom shop extras, shopping statuses, mise-en-place checks, and studio prefs (`src/lib/storage/localDb.ts`).
+   - Interactive **Beli-style Pairwise Rank Duel Modal** (`src/lib/ranking/pairwiseRank.ts`, `src/components/PairwiseDuelModal.tsx`), **`◀ Older / Newer ▶` Stats period stepping** (`src/lib/stats/periodWindow.ts`), and **on-phone accent colour + corner feel tuner** in `src/App.tsx`.
 3. **Milestone M2 — Live Cloudflare Pages + Turso + Gemini Edge Wiring (`£0/mo`):**
    - Provision free Turso DB (`src/db/schema.sql`), `GEMINI_API_KEY`, and `HOUSEHOLD_SYNC_TOKEN` on Cloudflare Pages.
    - Connect live Android Share-Sheet (`/?share=1` → `/api/clip`), `"✨ Generate Fresh Dish"` (`/api/generate`), and two-device background outbox sync (`/api/sync`).

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { PairwiseDuelModal } from "./components/PairwiseDuelModal";
 import { StepTokenText } from "./components/StepTokenText";
 import type { DinersMode } from "./contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
@@ -9,37 +10,76 @@ import {
   calculateTakeawaySavingsGbp,
 } from "./lib/costing/uk-supermarkets";
 import { calculateHouseholdRecipeBreakdown } from "./lib/nutrition/splitPanMath";
-import { clearOfflineOutbox, enqueueOfflineMutation } from "./lib/storage/localDb";
-
-type StudioThemeId =
-  | "manchester_botanical"
-  | "terracotta_bistro"
-  | "midnight_izakaya"
-  | "street_food_pop"
-  | "ms_editorial";
+import {
+  type PairwiseDuelSession,
+  type RankableTier,
+  advanceDuelSession,
+  applyRankedInsertion,
+  createDuelSession,
+  getCurrentDuelOpponentId,
+  sortRankedRecipes,
+} from "./lib/ranking/pairwiseRank";
+import { type StatsHorizon, filterLogsByPeriod, getPeriodRangeLabel } from "./lib/stats/periodWindow";
+import {
+  type CookLogEntry,
+  type CornerStyle,
+  type CustomShopExtra,
+  type LineupEntry,
+  type ShopItemStatus,
+  type StudioThemeId,
+  clearOfflineOutbox,
+  clearPersistedHouseholdState,
+  enqueueOfflineMutation,
+  getOutboxCount,
+  loadPersistedHouseholdState,
+  mergeSeedRecipes,
+  savePersistedHouseholdState,
+} from "./lib/storage/localDb";
 
 type ActiveTab = "pitch" | "shop" | "cook" | "cookbook" | "stats" | "settings";
-type ShopItemStatus = "need" | "have_at_home" | "in_trolley";
-type StatsHorizon = "day" | "week" | "month" | "totals";
 
-interface LineupEntry {
-  recipeId: string;
-  portions: number;
-  slot: "batch" | "oneoff";
-}
+const ACCENT_PRESETS = [
+  { label: "Botanical Sage", hex: "#276749" },
+  { label: "Terracotta", hex: "#c85a32" },
+  { label: "Izakaya Amber", hex: "#d97706" },
+  { label: "Chilli Coral", hex: "#e11d48" },
+  { label: "Manchester Slate", hex: "#1e3a8a" },
+  { label: "Aubergine Plum", hex: "#7e22ce" },
+  { label: "Deep Teal", hex: "#0f766e" },
+] as const;
 
-interface CookLogEntry {
-  id: string;
-  recipeId: string;
-  daysAgo: number;
-  dateLabel: string;
-  portions: number;
-  dinersMode: DinersMode;
-  supermarket: UkSupermarketId;
-  portionGbp: number;
-  partnerVerdict: "both_loved" | "partner_liked" | "solo_only";
-  feel: string;
-}
+const CORNER_RADIUS_MAP: Record<CornerStyle, string> = {
+  sharp: "0.55rem",
+  soft: "1.05rem",
+  pill: "1.45rem",
+};
+
+const DEFAULT_LINEUP: LineupEntry[] = [
+  { recipeId: "r_split_burrito", portions: 4, slot: "batch" },
+  { recipeId: "r_vegan_harissa_chickpea", portions: 4, slot: "batch" },
+  { recipeId: "r_solo_thai_red", portions: 4, slot: "batch" },
+];
+
+const DEFAULT_SHOP_STATUS: Record<string, ShopItemStatus> = {
+  olive_oil: "have_at_home",
+  soy_sauce: "have_at_home",
+  jasmine_rice: "have_at_home",
+  basmati_rice: "have_at_home",
+  garlic: "have_at_home",
+  red_onion: "have_at_home",
+};
+
+const DEFAULT_CUSTOM_EXTRAS: CustomShopExtra[] = [
+  {
+    id: "extra_oat_milk",
+    name: "Barista Oat Milk (1L)",
+    aisle: "Chilled & Dairy-Free",
+    priceGbp: 1.75,
+    status: "need",
+  },
+];
+
+const DEFAULT_PINNED_WIDGETS = ["streak_plants", "budget_pulse", "comeback_gem", "garmin_preview"];
 
 const STUDIO_THEMES: ReadonlyArray<{
   id: StudioThemeId;
@@ -140,6 +180,8 @@ const INITIAL_LOGS: CookLogEntry[] = [
 const UI_STORAGE_KEY = "salt_and_sage_studio_v1";
 
 export function App() {
+  const [hydrated, setHydrated] = useState(false);
+
   const [themeId, setThemeId] = useState<StudioThemeId>(() => {
     try {
       const raw = localStorage.getItem(UI_STORAGE_KEY);
@@ -153,16 +195,13 @@ export function App() {
     return "manchester_botanical";
   });
 
+  const [customAccentHex, setCustomAccentHex] = useState<string | null>(null);
+  const [cornerStyle, setCornerStyle] = useState<CornerStyle>("soft");
   const [kitchenName, setKitchenName] = useState("Salt & Sage Studio");
   const [chefAvatar, setChefAvatar] = useState("🌿");
   const [cardDensity, setCardDensity] = useState<"rich" | "compact">("rich");
   const [supermarket, setSupermarket] = useState<UkSupermarketId>("ASDA");
-  const [pinnedWidgets, setPinnedWidgets] = useState<string[]>([
-    "streak_plants",
-    "budget_pulse",
-    "comeback_gem",
-    "garmin_preview",
-  ]);
+  const [pinnedWidgets, setPinnedWidgets] = useState<string[]>(DEFAULT_PINNED_WIDGETS);
   const [customiserOpen, setCustomiserOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("pitch");
@@ -174,20 +213,13 @@ export function App() {
   const [activeLlmProvider, setActiveLlmProvider] = useState<"gemini" | "claude" | "openai">("gemini");
 
   const [recipes, setRecipes] = useState<HouseholdRecipeRecord[]>(() => [...SEED_HOUSEHOLD_RECIPES]);
-  const [lineup, setLineup] = useState<LineupEntry[]>([
-    { recipeId: "r_split_burrito", portions: 4, slot: "batch" },
-    { recipeId: "r_vegan_harissa_chickpea", portions: 4, slot: "batch" },
-    { recipeId: "r_solo_thai_red", portions: 4, slot: "batch" },
-  ]);
+  const [lineup, setLineup] = useState<LineupEntry[]>(DEFAULT_LINEUP);
 
-  const [shopStatus, setShopStatus] = useState<Record<string, ShopItemStatus>>({
-    olive_oil: "have_at_home",
-    soy_sauce: "have_at_home",
-    jasmine_rice: "have_at_home",
-    basmati_rice: "have_at_home",
-    garlic: "have_at_home",
-    red_onion: "have_at_home",
-  });
+  const [shopStatus, setShopStatus] = useState<Record<string, ShopItemStatus>>(DEFAULT_SHOP_STATUS);
+  const [customShopExtras, setCustomShopExtras] = useState<CustomShopExtra[]>(DEFAULT_CUSTOM_EXTRAS);
+  const [newExtraName, setNewExtraName] = useState("");
+  const [newExtraPrice, setNewExtraPrice] = useState("2.00");
+  const [newExtraAisle, setNewExtraAisle] = useState("Household & Extras");
   const [hideInTrolley, setHideInTrolley] = useState(false);
 
   const [activeCookId, setActiveCookId] = useState("r_split_burrito");
@@ -200,15 +232,53 @@ export function App() {
 
   const [cookLogs, setCookLogs] = useState<CookLogEntry[]>(INITIAL_LOGS);
   const [statsHorizon, setStatsHorizon] = useState<StatsHorizon>("month");
+  const [statsPeriodOffset, setStatsPeriodOffset] = useState(0);
 
   const [ratingModalRecipeId, setRatingModalRecipeId] = useState<string | null>(null);
-  const [ratingTier, setRatingTier] = useState<"S" | "A" | "B" | "C">("S");
+  const [ratingTier, setRatingTier] = useState<RankableTier>("S");
   const [ratingPartnerVerdict, setRatingPartnerVerdict] = useState<
     "both_loved" | "partner_liked" | "solo_only"
   >("both_loved");
   const [ratingTweakChip, setRatingTweakChip] = useState<string | null>(null);
+  const [duelSession, setDuelSession] = useState<PairwiseDuelSession | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Hydrate full household state from local Dexie (IndexedDB) on boot
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [persisted, pendingOutbox] = await Promise.all([loadPersistedHouseholdState(), getOutboxCount()]);
+      if (cancelled) return;
+      if (persisted) {
+        if (persisted.recipes) {
+          setRecipes(mergeSeedRecipes(persisted.recipes, SEED_HOUSEHOLD_RECIPES));
+        }
+        if (persisted.lineup) setLineup(persisted.lineup);
+        if (persisted.cookLogs) setCookLogs(persisted.cookLogs);
+        if (persisted.shopStatus) setShopStatus(persisted.shopStatus);
+        if (persisted.customShopExtras) setCustomShopExtras(persisted.customShopExtras);
+        if (persisted.miseChecked) setMiseChecked(persisted.miseChecked);
+        if (persisted.studioPrefs) {
+          const p = persisted.studioPrefs;
+          if (p.themeId) setThemeId(p.themeId);
+          if (p.customAccentHex !== undefined) setCustomAccentHex(p.customAccentHex);
+          if (p.cornerStyle) setCornerStyle(p.cornerStyle);
+          if (p.kitchenName) setKitchenName(p.kitchenName);
+          if (p.chefAvatar) setChefAvatar(p.chefAvatar);
+          if (p.cardDensity) setCardDensity(p.cardDensity);
+          if (p.supermarket) setSupermarket(p.supermarket);
+          if (p.pinnedWidgets) setPinnedWidgets(p.pinnedWidgets);
+        }
+      }
+      if (pendingOutbox > 0) setOutboxCount(pendingOutbox);
+      setHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist themeId immediately to localStorage for zero-flash paint
   useEffect(() => {
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify({ themeId }));
@@ -216,6 +286,45 @@ export function App() {
       // Ignore storage write failure
     }
   }, [themeId]);
+
+  // Persist full household state to Dexie whenever user mutates state post-hydration
+  useEffect(() => {
+    if (!hydrated) return;
+    void savePersistedHouseholdState({
+      recipes,
+      lineup,
+      cookLogs,
+      shopStatus,
+      customShopExtras,
+      miseChecked,
+      studioPrefs: {
+        themeId,
+        customAccentHex,
+        cornerStyle,
+        kitchenName,
+        chefAvatar,
+        cardDensity,
+        supermarket,
+        pinnedWidgets,
+      },
+    });
+  }, [
+    hydrated,
+    recipes,
+    lineup,
+    cookLogs,
+    shopStatus,
+    customShopExtras,
+    miseChecked,
+    themeId,
+    customAccentHex,
+    cornerStyle,
+    kitchenName,
+    chefAvatar,
+    cardDensity,
+    supermarket,
+    pinnedWidgets,
+  ]);
 
   useEffect(() => {
     if (!timerRunning || timerRemaining === null) return;
@@ -249,7 +358,7 @@ export function App() {
     setWakeLockActive((v) => !v);
   };
 
-  // Merged Two-Stage Supermarket Basket + Costing
+  // Merged Two-Stage Supermarket Basket + Costing (includes custom shop extras)
   const shoppingBasket = useMemo(() => {
     const store = UK_SUPERMARKETS[supermarket];
     const merged: Record<
@@ -308,10 +417,22 @@ export function App() {
       return [{ ...item, packsNeeded, linePriceGbp }];
     });
 
-    const fullBasketGbp = +allItems.reduce((s, x) => s + x.linePriceGbp, 0).toFixed(2);
+    const scaledExtras = customShopExtras.map((ex) => ({
+      ...ex,
+      scaledPriceGbp: +(ex.priceGbp * store.asdaMultiplier).toFixed(2),
+    }));
+
+    const extrasFullGbp = scaledExtras.reduce((s, x) => s + x.scaledPriceGbp, 0);
+    const extrasHaveGbp = scaledExtras
+      .filter((x) => x.status === "have_at_home")
+      .reduce((s, x) => s + x.scaledPriceGbp, 0);
+
+    const fullBasketGbp = +(allItems.reduce((s, x) => s + x.linePriceGbp, 0) + extrasFullGbp).toFixed(2);
     const haveAtHomeItems = allItems.filter((x) => x.status === "have_at_home");
     const storeItems = allItems.filter((x) => x.status !== "have_at_home");
-    const haveAtHomeSavedGbp = +haveAtHomeItems.reduce((s, x) => s + x.linePriceGbp, 0).toFixed(2);
+    const haveAtHomeSavedGbp = +(
+      haveAtHomeItems.reduce((s, x) => s + x.linePriceGbp, 0) + extrasHaveGbp
+    ).toFixed(2);
     const remainingTillGbp = +Math.max(0, fullBasketGbp - haveAtHomeSavedGbp).toFixed(2);
     const discounterWarnings = store.isDiscounter ? storeItems.filter((x) => !x.discounterStocked) : [];
 
@@ -320,12 +441,13 @@ export function App() {
       allItems,
       storeItems,
       haveAtHomeItems,
+      scaledExtras,
       fullBasketGbp,
       haveAtHomeSavedGbp,
       remainingTillGbp,
       discounterWarnings,
     };
-  }, [lineup, recipes, shopStatus, supermarket]);
+  }, [lineup, recipes, shopStatus, customShopExtras, supermarket]);
 
   const updateItemShopStatus = async (cofidId: string, nextStatus: ShopItemStatus) => {
     setShopStatus((prev) => ({ ...prev, [cofidId]: nextStatus }));
@@ -336,6 +458,41 @@ export function App() {
     if (nextStatus === "have_at_home") {
       notify("🏠 Marked as Have at Home — pack cost deducted from till spend!");
     }
+  };
+
+  const addCustomShopExtra = async () => {
+    const trimmed = newExtraName.trim();
+    if (!trimmed) return;
+    const parsedPrice = Number.parseFloat(newExtraPrice);
+    const safePrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? +parsedPrice.toFixed(2) : 0;
+    const extra: CustomShopExtra = {
+      id: `extra_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      aisle: newExtraAisle,
+      priceGbp: safePrice,
+      status: "need",
+    };
+    setCustomShopExtras((prev) => [extra, ...prev]);
+    setNewExtraName("");
+    if (offlineSim) {
+      const queued = await enqueueOfflineMutation("shopping_status", { customExtraAdded: extra });
+      setOutboxCount((c) => Math.max(queued, c + 1));
+    }
+    notify(`➕ Added "${trimmed}" (£${safePrice.toFixed(2)}) to UK Shop!`);
+  };
+
+  const updateCustomExtraStatus = async (id: string, nextStatus: ShopItemStatus) => {
+    setCustomShopExtras((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, status: nextStatus } : item)),
+    );
+    if (offlineSim) {
+      const queued = await enqueueOfflineMutation("shopping_status", { customExtraId: id, nextStatus });
+      setOutboxCount((c) => Math.max(queued, c + 1));
+    }
+  };
+
+  const removeCustomExtra = (id: string) => {
+    setCustomShopExtras((prev) => prev.filter((item) => item.id !== id));
   };
 
   const toggleOfflineMode = async () => {
@@ -350,6 +507,28 @@ export function App() {
     } else {
       setOfflineSim(true);
     }
+  };
+
+  const resetLocalDemoData = async () => {
+    await clearPersistedHouseholdState();
+    await clearOfflineOutbox();
+    setRecipes([...SEED_HOUSEHOLD_RECIPES]);
+    setLineup(DEFAULT_LINEUP);
+    setCookLogs(INITIAL_LOGS);
+    setShopStatus(DEFAULT_SHOP_STATUS);
+    setCustomShopExtras(DEFAULT_CUSTOM_EXTRAS);
+    setMiseChecked({});
+    setThemeId("manchester_botanical");
+    setCustomAccentHex(null);
+    setCornerStyle("soft");
+    setKitchenName("Salt & Sage Studio");
+    setChefAvatar("🌿");
+    setCardDensity("rich");
+    setSupermarket("ASDA");
+    setPinnedWidgets(DEFAULT_PINNED_WIDGETS);
+    setOutboxCount(0);
+    setStatsPeriodOffset(0);
+    notify("♻️ Local Dexie data reset to Salt & Sage defaults!");
   };
 
   const shuffleSlot = (idx: number) => {
@@ -380,6 +559,55 @@ export function App() {
     notify(`🎲 Spun "${pick.contract.title}" into Slot #${idx + 1}!`);
   };
 
+  const startPairwiseDuelForRecipe = (
+    recipeId: string,
+    tier: RankableTier,
+    sourceRecipes: readonly HouseholdRecipeRecord[],
+  ) => {
+    const session = createDuelSession(recipeId, tier, sourceRecipes);
+    if (session.tierOpponentIds.length === 0) {
+      const { updatedRecipes, assignedOverallRank } = applyRankedInsertion(sourceRecipes, recipeId, tier, 0);
+      setRecipes(updatedRecipes);
+      notify(`🏆 Ranked #${assignedOverallRank} (${tier}-Tier)!`);
+      return;
+    }
+    setDuelSession(session);
+  };
+
+  const handleDuelChoice = (winner: "candidate" | "opponent") => {
+    if (!duelSession) return;
+    const next = advanceDuelSession(duelSession, winner);
+    if (getCurrentDuelOpponentId(next) === null) {
+      const { updatedRecipes, assignedOverallRank } = applyRankedInsertion(
+        recipes,
+        next.candidateId,
+        next.candidateTier,
+        next.low,
+      );
+      setRecipes(updatedRecipes);
+      setDuelSession(null);
+      const dish = updatedRecipes.find((r) => r.contract.id === next.candidateId);
+      notify(
+        `🏆 "${dish?.contract.title ?? "Dish"}" locked in at #${assignedOverallRank} (${next.candidateTier}-Tier)!`,
+      );
+      return;
+    }
+    setDuelSession(next);
+  };
+
+  const handleDuelSkip = () => {
+    if (!duelSession) return;
+    const { updatedRecipes, assignedOverallRank } = applyRankedInsertion(
+      recipes,
+      duelSession.candidateId,
+      duelSession.candidateTier,
+      duelSession.tierOpponentIds.length,
+    );
+    setRecipes(updatedRecipes);
+    setDuelSession(null);
+    notify(`🏆 Placed at #${assignedOverallRank} (bottom of ${duelSession.candidateTier}-Tier).`);
+  };
+
   const submitMealLog = async () => {
     if (!ratingModalRecipeId) return;
     const rec = recipes.find((r) => r.contract.id === ratingModalRecipeId);
@@ -391,24 +619,23 @@ export function App() {
       supermarket,
     );
 
-    setRecipes((prev) =>
-      prev.map((r) => {
-        if (r.contract.id !== ratingModalRecipeId) return r;
-        const nextTweaks =
-          ratingTweakChip && !r.tweaks.includes(ratingTweakChip) ? [...r.tweaks, ratingTweakChip] : r.tweaks;
-        return {
-          ...r,
-          saved: true,
-          tier: ratingTier,
-          partnerVerdict: ratingPartnerVerdict,
-          rankOrder: r.rankOrder ?? prev.filter((x) => x.saved).length + 1,
-          timesCooked: r.timesCooked + 1,
-          lastCookedDaysAgo: 0,
-          tweaks: nextTweaks,
-          lastFeel: "Energised & Sharp",
-        };
-      }),
-    );
+    const updatedAfterLog = recipes.map((r) => {
+      if (r.contract.id !== ratingModalRecipeId) return r;
+      const nextTweaks =
+        ratingTweakChip && !r.tweaks.includes(ratingTweakChip) ? [...r.tweaks, ratingTweakChip] : r.tweaks;
+      return {
+        ...r,
+        saved: true,
+        tier: ratingTier,
+        partnerVerdict: ratingPartnerVerdict,
+        timesCooked: r.timesCooked + 1,
+        lastCookedDaysAgo: 0,
+        tweaks: nextTweaks,
+        lastFeel: "Energised & Sharp",
+      };
+    });
+
+    setRecipes(updatedAfterLog);
 
     const newLog: CookLogEntry = {
       id: `log_${Date.now()}`,
@@ -432,6 +659,7 @@ export function App() {
       setOutboxCount((c) => c + 1);
     }
     notify(`🎉 Logged "${rec.contract.title}"! 30-day repeat cooldown started.`);
+    startPairwiseDuelForRecipe(rec.contract.id, ratingTier, updatedAfterLog);
   };
 
   const fallbackRecord = SEED_HOUSEHOLD_RECIPES[0];
@@ -445,13 +673,12 @@ export function App() {
     throw new Error("Recipe must contain at least one cooking step");
   }
 
-  // Filtered Stats by Day / Week / Month / All-Time Totals
-  const filteredLogs = useMemo(() => {
-    if (statsHorizon === "day") return cookLogs.filter((l) => l.daysAgo === 0);
-    if (statsHorizon === "week") return cookLogs.filter((l) => l.daysAgo <= 7);
-    if (statsHorizon === "month") return cookLogs.filter((l) => l.daysAgo <= 31);
-    return cookLogs;
-  }, [cookLogs, statsHorizon]);
+  // Filtered Stats by Day / Week / Month / All-Time Totals + ◀ Older / Newer ▶ period stepping
+  const filteredLogs = useMemo(
+    () => filterLogsByPeriod(cookLogs, statsHorizon, statsPeriodOffset),
+    [cookLogs, statsHorizon, statsPeriodOffset],
+  );
+  const activePeriodLabel = getPeriodRangeLabel(statsHorizon, statsPeriodOffset);
 
   const statsSummary = useMemo(() => {
     let portions = 0;
@@ -484,22 +711,44 @@ export function App() {
     return {
       portions,
       spendGbp: +spendGbp.toFixed(2),
-      avgPortionGbp: +(spendGbp / denom).toFixed(2),
+      avgPortionGbp: portions > 0 ? +(spendGbp / denom).toFixed(2) : 0,
       savedVsTakeawayGbp: calculateTakeawaySavingsGbp(portions, spendGbp),
-      avgKcal: Math.round(totalKcal / denom),
-      avgProtein: Math.round(totalProtein / denom),
-      avgFibre: +(totalFibre / denom).toFixed(1),
-      avgSalt: +(totalSalt / denom).toFixed(2),
+      avgKcal: portions > 0 ? Math.round(totalKcal / denom) : 0,
+      avgProtein: portions > 0 ? Math.round(totalProtein / denom) : 0,
+      avgFibre: portions > 0 ? +(totalFibre / denom).toFixed(1) : 0,
+      avgSalt: portions > 0 ? +(totalSalt / denom).toFixed(2) : 0,
       plantCount: plants.size,
       plantList: Array.from(plants),
     };
   }, [filteredLogs, recipes]);
 
   const activeStore = UK_SUPERMARKETS[supermarket];
-  const neededShopCount = shoppingBasket.storeItems.filter((x) => x.status !== "in_trolley").length;
+  const neededExtrasCount = shoppingBasket.scaledExtras.filter(
+    (x) => x.status !== "have_at_home" && x.status !== "in_trolley",
+  ).length;
+  const neededShopCount =
+    shoppingBasket.storeItems.filter((x) => x.status !== "in_trolley").length + neededExtrasCount;
+
+  const shellStyle = useMemo<CSSProperties>(() => {
+    const vars: Record<string, string> = {
+      "--ks-radius": CORNER_RADIUS_MAP[cornerStyle],
+    };
+    if (customAccentHex) {
+      vars["--ks-accent"] = customAccentHex;
+    }
+    return vars as CSSProperties;
+  }, [customAccentHex, cornerStyle]);
+
+  const duelOpponentId = duelSession ? getCurrentDuelOpponentId(duelSession) : null;
+  const duelCandidate = duelSession
+    ? (recipes.find((r) => r.contract.id === duelSession.candidateId) ?? null)
+    : null;
+  const duelOpponent = duelOpponentId
+    ? (recipes.find((r) => r.contract.id === duelOpponentId) ?? null)
+    : null;
 
   return (
-    <div className="ks-shell" data-ks-theme={themeId}>
+    <div className="ks-shell" data-ks-theme={themeId} style={shellStyle}>
       <div className="max-w-6xl mx-auto p-3 sm:p-5 space-y-4">
         {/* Header Bar */}
         <header className="ks-card p-3.5 sm:p-4 space-y-3 shadow-xs">
@@ -647,6 +896,75 @@ export function App() {
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+              </div>
+
+              {/* On-Phone Accent Colour & Corner Tuner */}
+              <div className="pt-2 border-t border-[var(--ks-border)] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="text-xs font-semibold mb-1.5">
+                    On-Phone Accent Colour Tuner
+                    {customAccentHex ? (
+                      <span className="ml-1.5 font-mono text-[11px] ks-muted">({customAccentHex})</span>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ACCENT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        onClick={() => setCustomAccentHex(preset.hex)}
+                        title={preset.label}
+                        aria-label={`Accent ${preset.label}`}
+                        className={`w-7 h-7 rounded-full border-2 ${customAccentHex === preset.hex ? "border-[var(--ks-ink)] scale-110" : "border-white/70"}`}
+                        style={{ backgroundColor: preset.hex }}
+                      />
+                    ))}
+                    <label
+                      className="px-2 py-1 rounded-lg ks-btn-outline text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      title="Pick custom hex colour"
+                    >
+                      <span>🎨 Custom</span>
+                      <input
+                        type="color"
+                        value={customAccentHex ?? "#276749"}
+                        onChange={(e) => setCustomAccentHex(e.target.value)}
+                        className="w-5 h-5 border-0 bg-transparent p-0 cursor-pointer"
+                        aria-label="Custom accent hex colour"
+                      />
+                    </label>
+                    {customAccentHex && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomAccentHex(null)}
+                        className="px-2 py-1 rounded-lg ks-btn-outline text-xs font-semibold"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold mb-1.5">Card Corner Feel</div>
+                  <div className="grid grid-cols-3 gap-1.5 text-xs">
+                    {(
+                      [
+                        { id: "sharp", label: "Sharp" },
+                        { id: "soft", label: "Soft" },
+                        { id: "pill", label: "Pill" },
+                      ] as const
+                    ).map((cs) => (
+                      <button
+                        key={cs.id}
+                        type="button"
+                        onClick={() => setCornerStyle(cs.id)}
+                        className={`py-1.5 rounded-lg font-semibold ${cornerStyle === cs.id ? "ks-btn-primary" : "ks-btn-outline"}`}
+                      >
+                        {cs.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -1128,6 +1446,113 @@ export function App() {
                 })}
             </div>
 
+            <div className="pt-3 border-t border-[var(--ks-border)] space-y-2.5">
+              <div className="text-xs font-bold">
+                🧺 Household &amp; Custom Shop Extras (Persisted Offline in Dexie)
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void addCustomShopExtra();
+                }}
+                className="flex flex-wrap gap-1.5 text-xs"
+              >
+                <input
+                  type="text"
+                  value={newExtraName}
+                  onChange={(e) => setNewExtraName(e.target.value)}
+                  placeholder="Add extra (e.g. Sourdough, Bin bags, Coffee beans)"
+                  className="flex-1 min-w-44 px-3 py-1.5 rounded-xl ks-subcard"
+                  aria-label="Custom shop extra name"
+                />
+                <select
+                  value={newExtraAisle}
+                  onChange={(e) => setNewExtraAisle(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl ks-subcard"
+                  aria-label="Custom shop extra aisle"
+                >
+                  <option value="Household & Extras">Household &amp; Extras</option>
+                  <option value="Chilled & Dairy-Free">Chilled &amp; Dairy-Free</option>
+                  <option value="Bakery">Bakery</option>
+                  <option value="Fresh Produce">Fresh Produce</option>
+                  <option value="Cupboard & Tins">Cupboard &amp; Tins</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.05"
+                  value={newExtraPrice}
+                  onChange={(e) => setNewExtraPrice(e.target.value)}
+                  className="w-20 px-2.5 py-1.5 rounded-xl ks-subcard font-mono"
+                  aria-label="Estimated ASDA price in pounds"
+                />
+                <button type="submit" className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold">
+                  + Add Extra
+                </button>
+              </form>
+
+              {shoppingBasket.scaledExtras.length > 0 && (
+                <div className="space-y-1.5">
+                  {shoppingBasket.scaledExtras
+                    .filter((ex) => !hideInTrolley || ex.status !== "in_trolley")
+                    .map((ex) => {
+                      const inTrolley = ex.status === "in_trolley";
+                      const have = ex.status === "have_at_home";
+                      return (
+                        <div
+                          key={ex.id}
+                          className={`ks-subcard p-2.5 flex items-center justify-between gap-2 text-xs ${inTrolley || have ? "opacity-55" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateCustomExtraStatus(ex.id, inTrolley ? "need" : "in_trolley")
+                            }
+                            className="flex items-center gap-2.5 text-left min-w-0 flex-1"
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-md border flex items-center justify-center font-bold shrink-0 ${inTrolley ? "ks-btn-primary" : "ks-card"}`}
+                            >
+                              {inTrolley ? "✓" : ""}
+                            </span>
+                            <div className="min-w-0">
+                              <div className={`font-semibold truncate ${inTrolley ? "line-through" : ""}`}>
+                                {ex.name}
+                              </div>
+                              <div className="ks-muted truncate">
+                                {ex.aisle} · Custom Extra{have ? " · 🏠 Have at Home" : ""}
+                              </div>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono font-bold px-2 py-0.5 rounded ks-card">
+                              £{ex.scaledPriceGbp.toFixed(2)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateCustomExtraStatus(ex.id, have ? "need" : "have_at_home")
+                              }
+                              className="px-2 py-1 rounded-lg ks-btn-outline font-semibold"
+                            >
+                              {have ? "Need ↑" : "🏠 Have"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeCustomExtra(ex.id)}
+                              className="px-2 py-1 rounded-lg ks-btn-outline"
+                              aria-label={`Remove ${ex.name}`}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
             <div className="pt-3 border-t border-[var(--ks-border)] space-y-2">
               <div className="text-xs font-bold">
                 🏠 Already Have at Home ({shoppingBasket.haveAtHomeItems.length} items · Deducted -£
@@ -1368,41 +1793,56 @@ export function App() {
         {/* TAB 4: RANKED HOUSEHOLD COOKBOOK */}
         {activeTab === "cookbook" && (
           <section className="ks-card p-4 space-y-3">
-            <h2 className="ks-heading text-base sm:text-lg font-bold">
-              Beli-Style Ranked Household Cookbook
-            </h2>
-            <p className="text-xs ks-muted">
-              Tracks both household S-Tier hits (`😍 Both Loved`) and solo work-prep staples
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="ks-heading text-base sm:text-lg font-bold">
+                  Beli-Style Ranked Household Cookbook
+                </h2>
+                <p className="text-xs ks-muted">
+                  Tracks both household S-Tier hits (`😍 Both Loved`) and solo work-prep staples — tap{" "}
+                  <strong>⚔️ Re-Rank</strong> to run a quick pairwise duel.
+                </p>
+              </div>
+            </div>
             <div className="space-y-2">
-              {recipes
-                .filter((r) => r.saved)
-                .sort((a, b) => (a.rankOrder ?? 99) - (b.rankOrder ?? 99))
-                .map((r, i) => (
-                  <div
-                    key={r.contract.id}
-                    className="ks-subcard p-3.5 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="font-bold text-sm">
-                        #{i + 1} ({r.tier}-Tier) · {r.contract.heroEmoji} {r.contract.title}
-                      </div>
-                      <div className="text-xs ks-muted">
-                        {r.partnerVerdict === "both_loved"
-                          ? "😍 Household Favourite (Both Loved)"
-                          : r.partnerVerdict === "partner_liked"
-                            ? "🌱 Partner Approved"
-                            : "👤 Andrei Solo Prep"}{" "}
-                        · Cooked {r.timesCooked}×
-                      </div>
+              {sortRankedRecipes(recipes).map((r, i) => (
+                <div
+                  key={r.contract.id}
+                  className="ks-subcard p-3.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm">
+                      #{i + 1} ({r.tier}-Tier) · {r.contract.heroEmoji} {r.contract.title}
                     </div>
+                    <div className="text-xs ks-muted">
+                      {r.partnerVerdict === "both_loved"
+                        ? "😍 Household Favourite (Both Loved)"
+                        : r.partnerVerdict === "partner_liked"
+                          ? "🌱 Partner Approved"
+                          : "👤 Andrei Solo Prep"}{" "}
+                      · Cooked {r.timesCooked}×{r.tweaks.length > 0 ? ` · Notes: ${r.tweaks.join(", ")}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {r.tier && r.tier !== "BLACKLIST" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startPairwiseDuelForRecipe(r.contract.id, r.tier as RankableTier, recipes)
+                        }
+                        className="text-xs px-2.5 py-1 rounded-lg ks-btn-outline font-semibold"
+                      >
+                        ⚔️ Re-Rank
+                      </button>
+                    )}
                     <span className="text-xs px-2.5 py-1 rounded-lg ks-card font-semibold">
                       {r.lastCookedDaysAgo !== null && r.lastCookedDaysAgo < 30
                         ? `🔒 ${30 - r.lastCookedDaysAgo}d cooldown`
                         : "✅ Eligible Repeat"}
                     </span>
                   </div>
-                ))}
+                </div>
+              ))}
             </div>
           </section>
         )}
@@ -1411,7 +1851,7 @@ export function App() {
         {activeTab === "stats" && (
           <section className="space-y-4">
             <div className="ks-card p-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1.5 text-xs">
+              <div className="flex flex-wrap gap-1.5 text-xs">
                 {(
                   [
                     { id: "day", label: "📅 Day" },
@@ -1423,14 +1863,39 @@ export function App() {
                   <button
                     key={h.id}
                     type="button"
-                    onClick={() => setStatsHorizon(h.id)}
+                    onClick={() => {
+                      setStatsHorizon(h.id);
+                      setStatsPeriodOffset(0);
+                    }}
                     className={`px-3 py-1.5 rounded-xl font-bold ${statsHorizon === h.id ? "ks-btn-primary" : "ks-btn-outline"}`}
                   >
                     {h.label}
                   </button>
                 ))}
               </div>
-              <span className="text-xs ks-muted">Deterministic UK CoFID Macros + ASDA/Store Spend</span>
+
+              {/* ◀ Older / Newer ▶ Period Stepper */}
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  disabled={statsHorizon === "totals"}
+                  onClick={() => setStatsPeriodOffset((o) => o + 1)}
+                  className="px-2.5 py-1.5 rounded-xl ks-btn-outline font-bold disabled:opacity-40"
+                >
+                  ◀ Older
+                </button>
+                <span className="px-3 py-1.5 rounded-xl ks-subcard font-semibold min-w-36 text-center">
+                  {activePeriodLabel}
+                </span>
+                <button
+                  type="button"
+                  disabled={statsHorizon === "totals" || statsPeriodOffset === 0}
+                  onClick={() => setStatsPeriodOffset((o) => Math.max(0, o - 1))}
+                  className="px-2.5 py-1.5 rounded-xl ks-btn-outline font-bold disabled:opacity-40"
+                >
+                  Newer ▶
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -1461,6 +1926,47 @@ export function App() {
                 <div className="text-2xl font-bold mt-1">{statsSummary.plantCount} / 30</div>
               </div>
             </div>
+
+            {/* Period Cook Log Breakdown */}
+            <div className="ks-card p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold uppercase tracking-wider">
+                  Cooked Meals in {activePeriodLabel} ({filteredLogs.length})
+                </span>
+                <span className="ks-muted">Deterministic UK CoFID Macros + ASDA/Store Spend</span>
+              </div>
+              {filteredLogs.length === 0 ? (
+                <div className="ks-subcard p-4 text-xs ks-muted text-center">
+                  No cooked meals logged in <strong>{activePeriodLabel}</strong>. Step ◀ Older or Newer ▶ to
+                  inspect other periods.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {filteredLogs.map((log) => {
+                    const rec = recipes.find((r) => r.contract.id === log.recipeId);
+                    return (
+                      <div
+                        key={log.id}
+                        className="ks-subcard p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <div className="font-bold">
+                            {rec?.contract.heroEmoji ?? "🍲"} {rec?.contract.title ?? log.recipeId}
+                          </div>
+                          <div className="ks-muted">
+                            {log.dateLabel} · {log.portions} portions ·{" "}
+                            {UK_SUPERMARKETS[log.supermarket].label} · {log.feel}
+                          </div>
+                        </div>
+                        <span className="font-mono font-bold px-2.5 py-1 rounded-lg ks-card">
+                          £{(log.portionGbp * log.portions).toFixed(2)} (£{log.portionGbp.toFixed(2)}/p)
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -1485,6 +1991,24 @@ export function App() {
                   explicit <code>partnerSplitNote</code> protein/topping divergence.
                 </li>
               </ul>
+
+              <div className="ks-subcard p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-bold">💾 Local On-Device Dexie Storage</div>
+                  <div className="ks-muted">
+                    {hydrated
+                      ? "Active — lineup, shop statuses, extras, logs & theme persist across reloads."
+                      : "Hydrating local IndexedDB…"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void resetLocalDemoData()}
+                  className="px-3 py-1.5 rounded-xl ks-btn-outline font-semibold"
+                >
+                  ♻️ Reset Local Data
+                </button>
+              </div>
             </div>
 
             <div className="ks-card p-4 space-y-3">
@@ -1519,6 +2043,17 @@ export function App() {
               </div>
             </div>
           </section>
+        )}
+
+        {/* Beli-Style Pairwise Rank Duel Modal */}
+        {duelSession && duelCandidate && duelOpponent && (
+          <PairwiseDuelModal
+            session={duelSession}
+            candidate={duelCandidate}
+            opponent={duelOpponent}
+            onChoose={handleDuelChoice}
+            onSkipToTierBottom={handleDuelSkip}
+          />
         )}
 
         {/* Post-Cook Rating Modal */}
