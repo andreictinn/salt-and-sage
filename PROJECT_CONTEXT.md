@@ -21,8 +21,10 @@
 - **30-Day Repeat Cooldown:** Cooked recipes are locked out of proactive suggestions for 30 days (`lastCookedAt`).
 
 ## 3. Next Session Handoff Queue (Pick Up Here)
-1. **USB Pixel 11 Pro WebAPK Install & Live Error Audit:**
-   - Connect Pixel 11 Pro with USB Debugging enabled → run `adb devices -l` → launch `https://andreictinn.github.io/salt-and-sage/` in Chrome via `adb`, verify native WebAPK minting (`192px`/`512px` PNG icons, Workbox `sw.js`, zero console/`logcat` errors), and test Aeroplane-mode offline startup.
+1. **Native Android (Capacitor) — Phases 1–4 (✅ Completed):**
+   - Added `docs/adr/006-capacitor-android-shell.md`, `capacitor.config.ts` (`uk.saltandsage.app`), `CAPACITOR_BUILD`/--mode `capacitor` Vite gating, safe-area CSS insets, and `android/` Gradle project.
+   - Installed Eclipse Temurin JDK 21 + Android SDK Platform 37 / Build-Tools 37.0.0 locally, compiled `app-debug.apk`, sideloaded via `adb install -r` onto Pixel 11 Pro (`67161FDKX003XR`), and verified clean `logcat` launch.
+   - **Next (Phase 5):** Custom adaptive launcher icon from `public/icon-512.png`, `@capacitor/local-notifications` (background kitchen timers), `@capacitor-community/keep-awake`, and `ACTION_SEND` Share-Sheet intent.
 2. **Milestone M1.5 — On-Device Polish & Local Dexie Hydration (✅ Completed):**
    - Full Dexie `v2` persistence & hydration for recipes (`mergeSeedRecipes`), lineup, cooked logs, custom shop extras, shopping statuses, mise-en-place checks, and studio prefs (`src/lib/storage/localDb.ts`).
    - Interactive **Beli-style Pairwise Rank Duel Modal** (`src/lib/ranking/pairwiseRank.ts`, `src/components/PairwiseDuelModal.tsx`), **`◀ Older / Newer ▶` Stats period stepping** (`src/lib/stats/periodWindow.ts`), and **on-phone accent colour + corner feel tuner** in `src/App.tsx`.

@@ -10,9 +10,13 @@
     "preview": "vite preview",
     "check": "biome check . && tsc --noEmit",
     "test": "vitest run",
-    "eval": "vitest run evals/"
+    "eval": "vitest run evals/",
+    "cap:build": "tsc --noEmit && vite build --mode capacitor",
+    "cap:sync": "npm run cap:build && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
     "@google/genai": "^1.0.0",
     "@libsql/client": "^0.15.0",
     "dexie": "^4.0.11",
@@ -22,6 +26,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@capacitor/cli": "^9.1.1",
     "@cloudflare/workers-types": "^4.20250310.0",
     "@tailwindcss/vite": "^4.0.0",
     "@types/react": "^19.0.0",
