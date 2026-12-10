@@ -15,8 +15,11 @@
     "cap:sync": "npm run cap:build && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor-community/keep-awake": "^8.0.1",
     "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.1.1",
+    "@capacitor/local-notifications": "^9.0.0",
     "@google/genai": "^1.0.0",
     "@libsql/client": "^0.15.0",
     "dexie": "^4.0.11",
@@ -26,6 +29,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^9.1.1",
     "@cloudflare/workers-types": "^4.20250310.0",
     "@tailwindcss/vite": "^4.0.0",

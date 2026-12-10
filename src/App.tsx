@@ -9,6 +9,14 @@ import {
   type UkSupermarketId,
   calculateTakeawaySavingsGbp,
 } from "./lib/costing/uk-supermarkets";
+import {
+  type SharedRecipePayload,
+  cancelKitchenTimerNotification,
+  scheduleKitchenTimerNotification,
+  setNativeKeepAwake,
+  subscribeNativeBackButton,
+  subscribeShareIntent,
+} from "./lib/native/androidBridge";
 import { calculateHouseholdRecipeBreakdown } from "./lib/nutrition/splitPanMath";
 import {
   type PairwiseDuelSession,
@@ -241,6 +249,7 @@ export function App() {
   >("both_loved");
   const [ratingTweakChip, setRatingTweakChip] = useState<string | null>(null);
   const [duelSession, setDuelSession] = useState<PairwiseDuelSession | null>(null);
+  const [sharedClip, setSharedClip] = useState<SharedRecipePayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Hydrate full household state from local Dexie (IndexedDB) on boot
@@ -346,16 +355,42 @@ export function App() {
     }, 3200);
   };
 
-  // Screen Wake Lock API for Countertop Tablet Mode
-  const toggleScreenWakeLock = async () => {
-    if (!wakeLockActive && "wakeLock" in navigator) {
-      try {
-        await navigator.wakeLock.request("screen");
-      } catch {
-        // Browser may reject if tab unfocused; keep UI state responsive
+  // Native Android Share-Sheet receiver + Hardware Back button navigation
+  useEffect(() => {
+    const unsubShare = subscribeShareIntent((payload) => {
+      setSharedClip(payload);
+      setActiveTab("pitch");
+    });
+    const unsubBack = subscribeNativeBackButton(() => {
+      if (duelSession) {
+        setDuelSession(null);
+        return true;
       }
-    }
-    setWakeLockActive((v) => !v);
+      if (ratingModalRecipeId) {
+        setRatingModalRecipeId(null);
+        return true;
+      }
+      if (customiserOpen) {
+        setCustomiserOpen(false);
+        return true;
+      }
+      if (activeTab !== "pitch") {
+        setActiveTab("pitch");
+        return true;
+      }
+      return false;
+    });
+    return () => {
+      unsubShare();
+      unsubBack();
+    };
+  }, [duelSession, ratingModalRecipeId, customiserOpen, activeTab]);
+
+  // Native Keep-Awake + Web Screen Wake Lock API for Countertop Tablet Mode
+  const toggleScreenWakeLock = async () => {
+    const next = !wakeLockActive;
+    await setNativeKeepAwake(next);
+    setWakeLockActive(next);
   };
 
   // Merged Two-Stage Supermarket Basket + Costing (includes custom shop extras)
@@ -1000,6 +1035,32 @@ export function App() {
             </button>
           ))}
         </nav>
+
+        {/* Android Share-Sheet Clip Banner */}
+        {sharedClip && (
+          <div className="ks-card p-3.5 flex flex-wrap items-center justify-between gap-2 border-2 border-[var(--ks-accent)]">
+            <div className="min-w-0 text-xs space-y-0.5">
+              <div className="font-bold">📲 Shared via Android Share-Sheet</div>
+              <div className="ks-muted truncate">
+                {sharedClip.url ? (
+                  <span>
+                    Captured HTTPS URL: <span className="font-mono">{sharedClip.url}</span> (ready for M2{" "}
+                    <code>/api/clip</code>)
+                  </span>
+                ) : (
+                  <span>Shared text received (no valid https:// URL found): {sharedClip.text}</span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSharedClip(null)}
+              className="px-3 py-1 rounded-xl ks-btn-outline text-xs font-semibold shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* TAB 1: KITCHEN STUDIO */}
         {activeTab === "pitch" && (
@@ -1726,10 +1787,20 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            const nextRunning = !timerRunning;
+                            const duration = timerRemaining ?? currentStep.timerSeconds;
                             if (timerRemaining === null) {
                               setTimerRemaining(currentStep.timerSeconds);
                             }
-                            setTimerRunning((r) => !r);
+                            setTimerRunning(nextRunning);
+                            if (nextRunning) {
+                              void scheduleKitchenTimerNotification(
+                                duration,
+                                activeCookRecord.contract.title,
+                              );
+                            } else {
+                              void cancelKitchenTimerNotification();
+                            }
                           }}
                           className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold"
                         >
@@ -1740,6 +1811,7 @@ export function App() {
                           onClick={() => {
                             setTimerRunning(false);
                             setTimerRemaining(currentStep.timerSeconds);
+                            void cancelKitchenTimerNotification();
                           }}
                           className="px-3 py-1.5 rounded-xl ks-btn-outline"
                         >

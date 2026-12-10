@@ -21,10 +21,9 @@
 - **30-Day Repeat Cooldown:** Cooked recipes are locked out of proactive suggestions for 30 days (`lastCookedAt`).
 
 ## 3. Next Session Handoff Queue (Pick Up Here)
-1. **Native Android (Capacitor) — Phases 1–4 (✅ Completed):**
-   - Added `docs/adr/006-capacitor-android-shell.md`, `capacitor.config.ts` (`uk.saltandsage.app`), `CAPACITOR_BUILD`/--mode `capacitor` Vite gating, safe-area CSS insets, and `android/` Gradle project.
-   - Installed Eclipse Temurin JDK 21 + Android SDK Platform 37 / Build-Tools 37.0.0 locally, compiled `app-debug.apk`, sideloaded via `adb install -r` onto Pixel 11 Pro (`67161FDKX003XR`), and verified clean `logcat` launch.
-   - **Next (Phase 5):** Custom adaptive launcher icon from `public/icon-512.png`, `@capacitor/local-notifications` (background kitchen timers), `@capacitor-community/keep-awake`, and `ACTION_SEND` Share-Sheet intent.
+1. **Native Android (Capacitor) — Phases 1–5 (✅ Completed):**
+   - Added `docs/adr/006-capacitor-android-shell.md`, `capacitor.config.ts` (`uk.saltandsage.app`), `vite --mode capacitor` gating, safe-area CSS insets, and `android/` Gradle project.
+   - Installed Eclipse Temurin JDK 21 + Android SDK Platform 37 / Build-Tools 37.0.0 locally, generated 87 adaptive icons & light/dark splash screens, wired `@capacitor-community/keep-awake`, `@capacitor/local-notifications`, `@capacitor/app` back button, and `ACTION_SEND` Share-Sheet intent (`src/lib/native/androidBridge.ts` + `MainActivity.java`), and sideloaded onto Pixel 11 Pro (`67161FDKX003XR`) with clean `logcat`.
 2. **Milestone M1.5 — On-Device Polish & Local Dexie Hydration (✅ Completed):**
    - Full Dexie `v2` persistence & hydration for recipes (`mergeSeedRecipes`), lineup, cooked logs, custom shop extras, shopping statuses, mise-en-place checks, and studio prefs (`src/lib/storage/localDb.ts`).
    - Interactive **Beli-style Pairwise Rank Duel Modal** (`src/lib/ranking/pairwiseRank.ts`, `src/components/PairwiseDuelModal.tsx`), **`◀ Older / Newer ▶` Stats period stepping** (`src/lib/stats/periodWindow.ts`), and **on-phone accent colour + corner feel tuner** in `src/App.tsx`.
