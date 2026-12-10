@@ -5,6 +5,15 @@ import type { DinersMode } from "./contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
 import { type HouseholdRecipeRecord, SEED_HOUSEHOLD_RECIPES } from "./data/seedRecipes";
 import {
+  type EdgeLlmProvider,
+  buildHouseholdRecipeRecord,
+  clipRecipeViaEdge,
+  extractOutboxSyncPayload,
+  generateDishViaEdge,
+  isEdgeArmed,
+  syncHouseholdViaEdge,
+} from "./lib/api/edgeClient";
+import {
   UK_SUPERMARKETS,
   type UkSupermarketId,
   calculateTakeawaySavingsGbp,
@@ -41,6 +50,7 @@ import {
   getOutboxCount,
   loadPersistedHouseholdState,
   mergeSeedRecipes,
+  readOfflineOutbox,
   savePersistedHouseholdState,
 } from "./lib/storage/localDb";
 
@@ -186,6 +196,28 @@ const INITIAL_LOGS: CookLogEntry[] = [
 ];
 
 const UI_STORAGE_KEY = "salt_and_sage_studio_v1";
+const EDGE_STORAGE_KEY = "salt_and_sage_edge_v1";
+
+function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: EdgeLlmProvider } {
+  try {
+    const raw = localStorage.getItem(EDGE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        apiBaseUrl?: string;
+        syncToken?: string;
+        provider?: EdgeLlmProvider;
+      };
+      return {
+        apiBaseUrl: parsed.apiBaseUrl ?? "",
+        syncToken: parsed.syncToken ?? "",
+        provider: parsed.provider ?? "gemini",
+      };
+    }
+  } catch {
+    // Ignore storage read failure
+  }
+  return { apiBaseUrl: "", syncToken: "", provider: "gemini" };
+}
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -217,8 +249,11 @@ export function App() {
   const [cravingFilter, setCravingFilter] = useState<string>("All");
   const [offlineSim, setOfflineSim] = useState(false);
   const [outboxCount, setOutboxCount] = useState(0);
-  const [syncTokenInput, setSyncTokenInput] = useState("");
-  const [activeLlmProvider, setActiveLlmProvider] = useState<"gemini" | "claude" | "openai">("gemini");
+  const [edgeBaseUrl, setEdgeBaseUrl] = useState(() => loadEdgePrefs().apiBaseUrl);
+  const [syncTokenInput, setSyncTokenInput] = useState(() => loadEdgePrefs().syncToken);
+  const [activeLlmProvider, setActiveLlmProvider] = useState<EdgeLlmProvider>(() => loadEdgePrefs().provider);
+  const [edgeBusy, setEdgeBusy] = useState<"clip" | "generate" | "sync" | null>(null);
+  const [cravingPromptInput, setCravingPromptInput] = useState("");
 
   const [recipes, setRecipes] = useState<HouseholdRecipeRecord[]>(() => [...SEED_HOUSEHOLD_RECIPES]);
   const [lineup, setLineup] = useState<LineupEntry[]>(DEFAULT_LINEUP);
@@ -295,6 +330,22 @@ export function App() {
       // Ignore storage write failure
     }
   }, [themeId]);
+
+  // Persist Edge API URL, token & LLM provider locally on device
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        EDGE_STORAGE_KEY,
+        JSON.stringify({
+          apiBaseUrl: edgeBaseUrl,
+          syncToken: syncTokenInput,
+          provider: activeLlmProvider,
+        }),
+      );
+    } catch {
+      // Ignore storage write failure
+    }
+  }, [edgeBaseUrl, syncTokenInput, activeLlmProvider]);
 
   // Persist full household state to Dexie whenever user mutates state post-hydration
   useEffect(() => {
@@ -530,14 +581,120 @@ export function App() {
     setCustomShopExtras((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const edgeConfig = useMemo(
+    () => ({
+      apiBaseUrl: edgeBaseUrl,
+      syncToken: syncTokenInput,
+      provider: activeLlmProvider,
+    }),
+    [edgeBaseUrl, syncTokenInput, activeLlmProvider],
+  );
+
+  const edgeArmed = isEdgeArmed(edgeConfig);
+
+  const handleClipSharedUrl = async (url: string) => {
+    setEdgeBusy("clip");
+    const res = await clipRecipeViaEdge(edgeConfig, {
+      url,
+      dinersMode: dinersFilter === "all" ? "both_of_us" : dinersFilter,
+    });
+    setEdgeBusy(null);
+    if (!res.ok) {
+      notify(res.message);
+      if (res.mode === "sandbox") setActiveTab("settings");
+      return;
+    }
+    const record = buildHouseholdRecipeRecord(res.data.recipe);
+    setRecipes((prev) => [record, ...prev.filter((r) => r.contract.id !== record.contract.id)]);
+    setLineup((prev) => [
+      {
+        recipeId: record.contract.id,
+        portions: record.contract.defaultPortions,
+        slot: record.contract.isBatchFriendly ? "batch" : "oneoff",
+      },
+      ...prev.filter((l) => l.recipeId !== record.contract.id),
+    ]);
+    setSharedClip(null);
+    notify(`✂️ Clipped "${record.contract.title}" via Edge AI & Poka-Yoke verified!`);
+  };
+
+  const handleGenerateFreshDish = async () => {
+    setEdgeBusy("generate");
+    const targetDiners = dinersFilter === "all" ? "both_of_us" : dinersFilter;
+    const promptText =
+      cravingPromptInput.trim() ||
+      (cravingFilter === "All"
+        ? "Proactive Manchester high-umami weekly discovery"
+        : `${cravingFilter} vibe`);
+    const res = await generateDishViaEdge(edgeConfig, {
+      dinersMode: targetDiners,
+      cravingPrompt: promptText,
+    });
+    setEdgeBusy(null);
+    if (!res.ok) {
+      notify(res.message);
+      if (res.mode === "sandbox") setActiveTab("settings");
+      return;
+    }
+    const record = buildHouseholdRecipeRecord(res.data.recipe);
+    setRecipes((prev) => [record, ...prev.filter((r) => r.contract.id !== record.contract.id)]);
+    setLineup((prev) => [
+      {
+        recipeId: record.contract.id,
+        portions: record.contract.defaultPortions,
+        slot: record.contract.isBatchFriendly ? "batch" : "oneoff",
+      },
+      ...prev.filter((l) => l.recipeId !== record.contract.id),
+    ]);
+    setCravingPromptInput("");
+    notify(`✨ Generated "${record.contract.title}" & added to Weekly Lineup!`);
+  };
+
+  const handleSyncNow = async () => {
+    setEdgeBusy("sync");
+    const outbox = await readOfflineOutbox();
+    const { shoppingStates } = extractOutboxSyncPayload(outbox);
+    const mergedStates: Array<{ ingredientKey: string; status: ShopItemStatus }> =
+      shoppingStates.length > 0
+        ? shoppingStates
+        : Object.entries(shopStatus).map(([ingredientKey, status]) => ({ ingredientKey, status }));
+    const res = await syncHouseholdViaEdge(edgeConfig, {
+      recipes: recipes.map((r) => r.contract),
+      shoppingStates: mergedStates,
+    });
+    setEdgeBusy(null);
+    if (!res.ok) {
+      notify(res.message);
+      return;
+    }
+    await clearOfflineOutbox();
+    setOutboxCount(0);
+    notify(`☁️ Synced ${recipes.length} recipes & ${mergedStates.length} shop states to Turso!`);
+  };
+
   const toggleOfflineMode = async () => {
     if (offlineSim) {
       const synced = outboxCount;
+      if (synced > 0 && edgeArmed) {
+        const outbox = await readOfflineOutbox();
+        const { shoppingStates } = extractOutboxSyncPayload(outbox);
+        const res = await syncHouseholdViaEdge(edgeConfig, { shoppingStates });
+        if (res.ok) {
+          await clearOfflineOutbox();
+          setOutboxCount(0);
+          setOfflineSim(false);
+          notify(`📶 5G Restored: ${synced} offline mutations synced to Turso!`);
+          return;
+        }
+        setOfflineSim(false);
+        notify(`⚠️ 5G Restored, but Edge sync failed (${res.message}). Kept ${synced} items in Dexie.`);
+        return;
+      }
       await clearOfflineOutbox();
       setOutboxCount(0);
       setOfflineSim(false);
       if (synced > 0) {
-        notify(`📶 5G Restored: ${synced} offline IndexedDB mutations synced!`);
+        notify(`📶 5G Restored: ${synced} offline IndexedDB mutations synced locally!`);
       }
     } else {
       setOfflineSim(true);
@@ -1052,13 +1209,25 @@ export function App() {
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setSharedClip(null)}
-              className="px-3 py-1 rounded-xl ks-btn-outline text-xs font-semibold shrink-0"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {sharedClip.url && (
+                <button
+                  type="button"
+                  disabled={edgeBusy === "clip"}
+                  onClick={() => sharedClip.url && void handleClipSharedUrl(sharedClip.url)}
+                  className="px-3 py-1 rounded-xl ks-btn-primary text-xs font-bold disabled:opacity-50"
+                >
+                  {edgeBusy === "clip" ? "Clipping…" : "✂️ Clip Recipe"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSharedClip(null)}
+                className="px-3 py-1 rounded-xl ks-btn-outline text-xs font-semibold"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -1297,6 +1466,25 @@ export function App() {
                     {vibe}
                   </button>
                 ))}
+              </div>
+
+              <div className="ks-subcard p-3 flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  value={cravingPromptInput}
+                  onChange={(e) => setCravingPromptInput(e.target.value)}
+                  placeholder="Optional craving (e.g. smoky aubergine pasta, 25m high-protein)"
+                  className="flex-1 min-w-48 px-3 py-1.5 rounded-xl ks-card"
+                  aria-label="Craving prompt for AI dish generation"
+                />
+                <button
+                  type="button"
+                  disabled={edgeBusy === "generate"}
+                  onClick={() => void handleGenerateFreshDish()}
+                  className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold disabled:opacity-50"
+                >
+                  {edgeBusy === "generate" ? "Generating…" : "✨ Generate Fresh Dish"}
+                </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2084,7 +2272,12 @@ export function App() {
             </div>
 
             <div className="ks-card p-4 space-y-3">
-              <h2 className="ks-heading text-base font-bold">£0 Edge Sync &amp; Pluggable LLM Adapter</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="ks-heading text-base font-bold">£0 Edge Sync &amp; Pluggable LLM Adapter</h2>
+                <span className="text-xs px-2.5 py-0.5 rounded-full ks-badge font-semibold">
+                  {edgeArmed ? "🟢 Edge Armed" : "🛡️ Sandbox Mode"}
+                </span>
+              </div>
               <div className="flex gap-1.5 text-xs">
                 {(["gemini", "claude", "openai"] as const).map((prov) => (
                   <button
@@ -2101,6 +2294,19 @@ export function App() {
                 ))}
               </div>
               <div className="space-y-1">
+                <label htmlFor="edge-base-url" className="text-xs font-semibold block">
+                  Cloudflare Pages Edge URL (required for Capacitor APK / GitHub Pages)
+                </label>
+                <input
+                  id="edge-base-url"
+                  type="url"
+                  value={edgeBaseUrl}
+                  onChange={(e) => setEdgeBaseUrl(e.target.value)}
+                  placeholder="https://salt-and-sage.pages.dev (leave blank if hosted on Pages)"
+                  className="w-full px-3 py-2 rounded-xl text-xs ks-subcard font-mono"
+                />
+              </div>
+              <div className="space-y-1">
                 <label htmlFor="sync-token" className="text-xs font-semibold block">
                   Household Sync Token (leaves unauthenticated visitors in safe local Sandbox Mode)
                 </label>
@@ -2112,6 +2318,19 @@ export function App() {
                   placeholder="Optional X-Household-Token for live Cloudflare/Turso sync"
                   className="w-full px-3 py-2 rounded-xl text-xs ks-subcard"
                 />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <span className="ks-muted">
+                  Outbox queued: <strong>{outboxCount}</strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={edgeBusy === "sync"}
+                  onClick={() => void handleSyncNow()}
+                  className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold disabled:opacity-50"
+                >
+                  {edgeBusy === "sync" ? "Syncing…" : "🔄 Sync Library & Outbox Now"}
+                </button>
               </div>
             </div>
           </section>

@@ -3,7 +3,7 @@ import type { DinersMode } from "../../src/contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
 import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from "../../src/db/client";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
-import { type EdgeEnv, verifyHouseholdToken } from "./_auth";
+import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 
 interface GenerateRequestBody {
   dinersMode?: DinersMode;
@@ -13,12 +13,16 @@ interface GenerateRequestBody {
   householdProfileMarkdown: string;
 }
 
+export async function onRequestOptions(context: { request: Request }): Promise<Response> {
+  return handleCorsPreflight(context.request);
+}
+
 export async function onRequestPost(context: {
   request: Request;
   env: EdgeEnv;
 }): Promise<Response> {
   const authErr = verifyHouseholdToken(context.request, context.env);
-  if (authErr) return authErr;
+  if (authErr) return withCors(authErr, context.request);
 
   const body = (await context.request.json()) as GenerateRequestBody;
   const provider: SupportedProvider = body.provider ?? "gemini";
@@ -30,7 +34,10 @@ export async function onRequestPost(context: {
         : context.env.ANTHROPIC_API_KEY;
 
   if (!apiKey) {
-    return Response.json({ error: `Missing API key for provider: ${provider}` }, { status: 503 });
+    return withCors(
+      Response.json({ error: `Missing API key for provider: ${provider}` }, { status: 503 }),
+      context.request,
+    );
   }
 
   let cooldownTitles: string[] = [];
@@ -74,5 +81,5 @@ export async function onRequestPost(context: {
     await upsertValidatedRecipe(db, recipe);
   }
 
-  return Response.json({ recipe });
+  return withCors(Response.json({ recipe }), context.request);
 }

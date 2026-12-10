@@ -3,7 +3,7 @@ import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
 import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from "../../src/db/client";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
 import { wrapUntrustedRecipeWebContent } from "../../src/lib/validators/recipeGate";
-import { type EdgeEnv, verifyHouseholdToken } from "./_auth";
+import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 
 interface ClipRequestBody {
   url: string;
@@ -34,18 +34,22 @@ function isAllowedPublicHttpsUrl(rawUrl: string): boolean {
   }
 }
 
+export async function onRequestOptions(context: { request: Request }): Promise<Response> {
+  return handleCorsPreflight(context.request);
+}
+
 export async function onRequestPost(context: {
   request: Request;
   env: EdgeEnv;
 }): Promise<Response> {
   const authErr = verifyHouseholdToken(context.request, context.env);
-  if (authErr) return authErr;
+  if (authErr) return withCors(authErr, context.request);
 
   const body = (await context.request.json()) as ClipRequestBody;
   if (!isAllowedPublicHttpsUrl(body.url)) {
-    return Response.json(
-      { error: "Invalid URL: only public https:// recipe URLs are allowed." },
-      { status: 400 },
+    return withCors(
+      Response.json({ error: "Invalid URL: only public https:// recipe URLs are allowed." }, { status: 400 }),
+      context.request,
     );
   }
 
@@ -58,7 +62,10 @@ export async function onRequestPost(context: {
         : context.env.ANTHROPIC_API_KEY;
 
   if (!apiKey) {
-    return Response.json({ error: `Missing API key for provider: ${provider}` }, { status: 503 });
+    return withCors(
+      Response.json({ error: `Missing API key for provider: ${provider}` }, { status: 503 }),
+      context.request,
+    );
   }
 
   const upstream = await fetch(body.url, {
@@ -108,5 +115,5 @@ export async function onRequestPost(context: {
     await upsertValidatedRecipe(db, recipe);
   }
 
-  return Response.json({ recipe });
+  return withCors(Response.json({ recipe }), context.request);
 }

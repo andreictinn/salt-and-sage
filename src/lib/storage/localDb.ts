@@ -156,6 +156,14 @@ export async function getOutboxCount(): Promise<number> {
   }
 }
 
+export async function readOfflineOutbox(): Promise<OutboxMutation[]> {
+  try {
+    return await offlineDb.outbox.orderBy("createdAt").toArray();
+  } catch {
+    return [];
+  }
+}
+
 export async function enqueueOfflineMutation(
   entity: OutboxMutation["entity"],
   payload: unknown,

@@ -28,7 +28,7 @@
    - Full Dexie `v2` persistence & hydration for recipes (`mergeSeedRecipes`), lineup, cooked logs, custom shop extras, shopping statuses, mise-en-place checks, and studio prefs (`src/lib/storage/localDb.ts`).
    - Interactive **Beli-style Pairwise Rank Duel Modal** (`src/lib/ranking/pairwiseRank.ts`, `src/components/PairwiseDuelModal.tsx`), **`◀ Older / Newer ▶` Stats period stepping** (`src/lib/stats/periodWindow.ts`), and **on-phone accent colour + corner feel tuner** in `src/App.tsx`.
 3. **Milestone M2 — Live Cloudflare Pages + Turso + Gemini Edge Wiring (`£0/mo`):**
-   - Provision free Turso DB (`src/db/schema.sql`), `GEMINI_API_KEY`, and `HOUSEHOLD_SYNC_TOKEN` on Cloudflare Pages.
-   - Connect live Android Share-Sheet (`/?share=1` → `/api/clip`), `"✨ Generate Fresh Dish"` (`/api/generate`), and two-device background outbox sync (`/api/sync`).
+   - **Step 1 (✅ Completed):** Added Capacitor/GitHub Pages CORS (`functions/api/_auth.ts`, `clip.ts`, `generate.ts`, `sync.ts`), typed edge client (`src/lib/api/edgeClient.ts`) with prompts-as-data `?raw` imports and Sandbox fallback, `wrangler.jsonc`, and live UI wiring for Share-Sheet Clip, **✨ Generate Fresh Dish**, and **🔄 Sync Library & Outbox Now**.
+   - **Step 2 (Next):** Run `npx wrangler login`, provision free Turso DB (`src/db/schema.sql`), and configure `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `GEMINI_API_KEY`, and `HOUSEHOLD_SYNC_TOKEN` on Cloudflare Pages.
 4. **Milestone M3 — Garmin Fenix 8 + Mood Closed Loop (`garmin-sync/`):**
    - Daily mood/energy check-ins + scheduled Python 3.12 (`uv` + `python-garminconnect`) worker syncing Fenix 8 Body Battery, HRV, Sleep, and active kcal into Turso.

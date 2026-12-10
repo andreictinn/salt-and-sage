@@ -1,11 +1,15 @@
 import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
 import { createTursoClient, upsertValidatedRecipe } from "../../src/db/client";
 import { validateRecipePokaYoke } from "../../src/lib/validators/recipeGate";
-import { type EdgeEnv, verifyHouseholdToken } from "./_auth";
+import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 
 interface SyncPostBody {
   recipes?: unknown[];
   shoppingStates?: Array<{ ingredientKey: string; status: "need" | "have_at_home" | "in_trolley" }>;
+}
+
+export async function onRequestOptions(context: { request: Request }): Promise<Response> {
+  return handleCorsPreflight(context.request);
 }
 
 export async function onRequestPost(context: {
@@ -13,10 +17,13 @@ export async function onRequestPost(context: {
   env: EdgeEnv;
 }): Promise<Response> {
   const authErr = verifyHouseholdToken(context.request, context.env);
-  if (authErr) return authErr;
+  if (authErr) return withCors(authErr, context.request);
 
   if (!context.env.TURSO_DATABASE_URL) {
-    return Response.json({ error: "TURSO_DATABASE_URL not configured" }, { status: 503 });
+    return withCors(
+      Response.json({ error: "TURSO_DATABASE_URL not configured" }, { status: 503 }),
+      context.request,
+    );
   }
 
   const db = createTursoClient({
@@ -42,7 +49,7 @@ export async function onRequestPost(context: {
         cooldownTitles: [],
       });
       if (!check.valid) {
-        return Response.json({ error: check.errors }, { status: 422 });
+        return withCors(Response.json({ error: check.errors }, { status: 422 }), context.request);
       }
       await upsertValidatedRecipe(db, candidate as Parameters<typeof upsertValidatedRecipe>[1], now);
     }
@@ -63,5 +70,5 @@ export async function onRequestPost(context: {
     }
   }
 
-  return Response.json({ ok: true, syncedAt: now });
+  return withCors(Response.json({ ok: true, syncedAt: now }), context.request);
 }
