@@ -2,16 +2,26 @@ package uk.saltandsage.app;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.webkit.JavascriptInterface;
 import androidx.activity.EdgeToEdge;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
+    private String pendingShareJson = null;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().addJavascriptInterface(new SaltSageNativeBridge(), "SaltSageNative");
+        }
+
         dispatchShareIntent(getIntent());
     }
 
@@ -42,6 +52,9 @@ public class MainActivity extends BridgeActivity {
                 payload.put("title", sharedTitle);
             }
             String json = payload.toString();
+            synchronized (this) {
+                this.pendingShareJson = json;
+            }
             String js = "window.__SALT_SAGE_SHARED__ = " + json + ";"
                 + "window.dispatchEvent(new CustomEvent('saltandsage:share', { detail: " + json + " }));";
             if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -51,6 +64,25 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Exception ignored) {
             // Ignore malformed share payloads
+        }
+    }
+
+    public class SaltSageNativeBridge {
+        @JavascriptInterface
+        public synchronized String consumePendingShare() {
+            String out = pendingShareJson;
+            pendingShareJson = null;
+            return out;
+        }
+
+        @JavascriptInterface
+        public void setStatusBarDarkTheme(boolean isDarkBackground) {
+            runOnUiThread(() -> {
+                WindowInsetsControllerCompat controller =
+                    WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                controller.setAppearanceLightStatusBars(!isDarkBackground);
+                controller.setAppearanceLightNavigationBars(!isDarkBackground);
+            });
         }
     }
 }

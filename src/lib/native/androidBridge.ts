@@ -14,7 +14,43 @@ export interface SharedRecipePayload {
 declare global {
   interface Window {
     __SALT_SAGE_SHARED__?: { text?: string | undefined; title?: string | undefined } | undefined;
+    SaltSageNative?: {
+      consumePendingShare?: () => string | null;
+      setStatusBarDarkTheme?: (isDarkBackground: boolean) => void;
+    };
   }
+}
+
+export function syncNativeStatusBarTheme(isDarkBackground: boolean): void {
+  if (typeof window !== "undefined") {
+    try {
+      window.SaltSageNative?.setStatusBarDarkTheme?.(isDarkBackground);
+    } catch {
+      // Ignore outside native WebView
+    }
+  }
+}
+
+export function subscribeAppResume(onResume: () => void): () => void {
+  if (isNativeAndroid()) {
+    let removed = false;
+    const handlePromise = CapApp.addListener("appStateChange", ({ isActive }) => {
+      if (isActive) onResume();
+    });
+    return () => {
+      if (removed) return;
+      removed = true;
+      void handlePromise.then((h) => h.remove());
+    };
+  }
+  if (typeof document !== "undefined") {
+    const onVis = () => {
+      if (document.visibilityState === "visible") onResume();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }
+  return () => {};
 }
 
 export function isNativeAndroid(): boolean {
@@ -128,6 +164,15 @@ export function subscribeShareIntent(onShare: (payload: SharedRecipePayload) => 
   };
 
   if (typeof window !== "undefined") {
+    try {
+      const pendingJson = window.SaltSageNative?.consumePendingShare?.();
+      if (pendingJson) {
+        processRaw(JSON.parse(pendingJson) as { text?: string; title?: string });
+      }
+    } catch {
+      // Ignore malformed native share payload
+    }
+
     if (window.__SALT_SAGE_SHARED__) {
       processRaw(window.__SALT_SAGE_SHARED__);
       window.__SALT_SAGE_SHARED__ = undefined;

@@ -24,8 +24,10 @@ import {
 import {
   type SharedRecipePayload,
   setNativeKeepAwake,
+  subscribeAppResume,
   subscribeNativeBackButton,
   subscribeShareIntent,
+  syncNativeStatusBarTheme,
 } from "./lib/native/androidBridge";
 import { getCooldownStatus } from "./lib/nutrition/cofid";
 import { calculateHouseholdRecipeBreakdown } from "./lib/nutrition/splitPanMath";
@@ -283,6 +285,7 @@ export function App() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [timerEndAt, setTimerEndAt] = useState<number | null>(null);
 
   const [cookLogs, setCookLogs] = useState<CookLogEntry[]>(INITIAL_LOGS);
   const [statsHorizon, setStatsHorizon] = useState<StatsHorizon>("month");
@@ -333,6 +336,11 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  // Sync native Android status/navigation bar icon contrast with active theme
+  useEffect(() => {
+    syncNativeStatusBarTheme(themeId === "midnight_izakaya");
+  }, [themeId]);
 
   // Persist themeId immediately to localStorage for zero-flash paint
   useEffect(() => {
@@ -398,18 +406,22 @@ export function App() {
     pinnedWidgets,
   ]);
 
+  // Wall-clock kitchen timer (immune to Android WebView background throttling)
   useEffect(() => {
-    if (!timerRunning || timerRemaining === null) return;
-    if (timerRemaining <= 0) {
-      setTimerRunning(false);
-      setToast("⏰ Kitchen Timer Finished!");
-      return;
-    }
-    const id = window.setInterval(() => {
-      setTimerRemaining((prev) => (prev !== null && prev > 0 ? prev - 1 : 0));
-    }, 1000);
+    if (!timerRunning || timerEndAt === null) return;
+    const syncRemaining = () => {
+      const left = Math.max(0, Math.ceil((timerEndAt - Date.now()) / 1000));
+      setTimerRemaining(left);
+      if (left <= 0) {
+        setTimerRunning(false);
+        setTimerEndAt(null);
+        setToast("⏰ Kitchen Timer Finished!");
+      }
+    };
+    syncRemaining();
+    const id = window.setInterval(syncRemaining, 500);
     return () => window.clearInterval(id);
-  }, [timerRunning, timerRemaining]);
+  }, [timerRunning, timerEndAt]);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -610,6 +622,37 @@ export function App() {
   );
 
   const edgeArmed = isEdgeArmed(edgeConfig);
+
+  // Re-acquire Wake Lock and auto-flush offline outbox on app resume or 5G reconnect
+  useEffect(() => {
+    const flushOutboxIfReady = async () => {
+      if (wakeLockActive) {
+        await setNativeKeepAwake(true);
+      }
+      if (offlineSim || !edgeArmed || outboxCount <= 0) return;
+      const outbox = await readOfflineOutbox();
+      if (outbox.length === 0) return;
+      const { shoppingStates } = extractOutboxSyncPayload(outbox);
+      const res = await syncHouseholdViaEdge(edgeConfig, { shoppingStates });
+      if (res.ok) {
+        await clearOfflineOutbox();
+        setOutboxCount(0);
+        setToast(`☁️ Auto-synced ${outbox.length} offline changes to Turso!`);
+      }
+    };
+
+    const unsubResume = subscribeAppResume(() => {
+      void flushOutboxIfReady();
+    });
+    const onOnline = () => {
+      void flushOutboxIfReady();
+    };
+    window.addEventListener("online", onOnline);
+    return () => {
+      unsubResume();
+      window.removeEventListener("online", onOnline);
+    };
+  }, [wakeLockActive, offlineSim, edgeArmed, outboxCount, edgeConfig]);
 
   const handleClipSharedUrl = async (url: string) => {
     setEdgeBusy("clip");
@@ -1074,7 +1117,7 @@ export function App() {
 
   return (
     <div className="ks-shell" data-ks-theme={themeId} style={shellStyle}>
-      <div className="max-w-6xl mx-auto p-3 sm:p-5 space-y-4">
+      <div className="max-w-6xl mx-auto p-3 sm:p-5 pb-24 md:pb-5 space-y-4">
         {/* Header Bar */}
         <header className="ks-card p-3.5 sm:p-4 space-y-3 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1297,8 +1340,11 @@ export function App() {
           )}
         </header>
 
-        {/* Primary Navigation */}
-        <nav className="flex gap-1.5 overflow-x-auto whitespace-nowrap pb-1" aria-label="Main sections">
+        {/* Primary Navigation (Tablet / Desktop Top Bar) */}
+        <nav
+          className="hidden md:flex gap-1.5 overflow-x-auto whitespace-nowrap pb-1"
+          aria-label="Main sections"
+        >
           {(
             [
               { id: "pitch", label: "✨ Kitchen Studio" },
@@ -1993,6 +2039,7 @@ export function App() {
               setActiveCookStep(0);
               setTimerRunning(false);
               setTimerRemaining(null);
+              setTimerEndAt(null);
             }}
             onToggleDetailMode={() => setCookDetailMode((m) => (m === "detailed" ? "recap" : "detailed"))}
             onToggleWakeLock={() => void toggleScreenWakeLock()}
@@ -2001,10 +2048,12 @@ export function App() {
               setActiveCookStep(nextStep);
               setTimerRunning(false);
               setTimerRemaining(null);
+              setTimerEndAt(null);
             }}
             onTimerUpdate={(remaining, running) => {
               setTimerRemaining(remaining);
               setTimerRunning(running);
+              setTimerEndAt(running && remaining !== null ? Date.now() + remaining * 1000 : null);
             }}
             onOpenRatingModal={(recipeId) => setRatingModalRecipeId(recipeId)}
           />
@@ -2244,11 +2293,55 @@ export function App() {
         )}
 
         {toast && (
-          <div className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] right-4 left-4 sm:left-auto sm:max-w-sm px-4 py-3 rounded-xl ks-btn-primary text-xs font-bold shadow-lg z-50">
+          <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-5 right-4 left-4 sm:left-auto sm:max-w-sm px-4 py-3 rounded-xl ks-btn-primary text-xs font-bold shadow-lg z-50">
             {toast}
           </div>
         )}
       </div>
+
+      {/* Thumb-Friendly Mobile Bottom Navigation Bar (< 768px) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--ks-border)] bg-[var(--ks-surface)]/95 backdrop-blur pb-[env(safe-area-inset-bottom,0px)]"
+      >
+        <div className="grid grid-cols-6 gap-0.5 px-1 py-1.5">
+          {(
+            [
+              { id: "pitch", icon: "✨", label: "Studio" },
+              {
+                id: "shop",
+                icon: "🛒",
+                label: "Shop",
+                badge: neededShopCount > 0 ? neededShopCount : undefined,
+              },
+              { id: "cook", icon: "👨‍🍳", label: "Cook" },
+              { id: "cookbook", icon: "🏆", label: "Ranked" },
+              { id: "stats", icon: "📊", label: "Stats" },
+              { id: "settings", icon: "⚙️", label: "Sync" },
+            ] as const
+          ).map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
+                  active ? "ks-btn-primary" : "ks-muted"
+                }`}
+              >
+                <span className="text-base leading-none">{item.icon}</span>
+                <span className="mt-0.5 truncate max-w-full">{item.label}</span>
+                {"badge" in item && item.badge !== undefined && (
+                  <span className="absolute top-0.5 right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center font-bold">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }
