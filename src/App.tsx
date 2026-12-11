@@ -198,6 +198,8 @@ const INITIAL_LOGS: CookLogEntry[] = [
 const UI_STORAGE_KEY = "salt_and_sage_studio_v1";
 const EDGE_STORAGE_KEY = "salt_and_sage_edge_v1";
 
+const DEFAULT_EDGE_BASE_URL = "https://salt-and-sage.pages.dev";
+
 function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: EdgeLlmProvider } {
   try {
     const raw = localStorage.getItem(EDGE_STORAGE_KEY);
@@ -208,7 +210,7 @@ function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: Edg
         provider?: EdgeLlmProvider;
       };
       return {
-        apiBaseUrl: parsed.apiBaseUrl ?? "",
+        apiBaseUrl: parsed.apiBaseUrl ?? DEFAULT_EDGE_BASE_URL,
         syncToken: parsed.syncToken ?? "",
         provider: parsed.provider ?? "gemini",
       };
@@ -216,7 +218,7 @@ function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: Edg
   } catch {
     // Ignore storage read failure
   }
-  return { apiBaseUrl: "", syncToken: "", provider: "gemini" };
+  return { apiBaseUrl: DEFAULT_EDGE_BASE_URL, syncToken: "", provider: "gemini" };
 }
 
 export function App() {
