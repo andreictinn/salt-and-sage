@@ -210,7 +210,7 @@ function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: Edg
         provider?: EdgeLlmProvider;
       };
       return {
-        apiBaseUrl: parsed.apiBaseUrl ?? DEFAULT_EDGE_BASE_URL,
+        apiBaseUrl: parsed.apiBaseUrl?.trim() || DEFAULT_EDGE_BASE_URL,
         syncToken: parsed.syncToken ?? "",
         provider: parsed.provider ?? "gemini",
       };
