@@ -4,6 +4,7 @@
 
 ## 1. Live Links & Tooling Status
 - **Public GitHub Repo:** `https://github.com/andreictinn/salt-and-sage` (Release `v0.1.0` published; `<60s` GitHub Actions CI green).
+- **Live Cloudflare Pages + Edge Backend (`£0/mo`):** `https://salt-and-sage.pages.dev` (Turso `libSQL` EU-Central `salt-and-sage` + Google AI Studio `GEMINI_API_KEY` + `HOUSEHOLD_SYNC_TOKEN` encrypted secrets).
 - **Live Installable HTTPS WebAPK:** `https://andreictinn.github.io/salt-and-sage/` (auto-deployed via `.github/workflows/deploy-pages.yml`).
 - **Local PC Tooling Installed & Ready:**
   - Node.js (`v26.14`), `npm`, `git`, and `gh` (authenticated as `andreictinn`).
@@ -27,8 +28,8 @@
 2. **Milestone M1.5 — On-Device Polish & Local Dexie Hydration (✅ Completed):**
    - Full Dexie `v2` persistence & hydration for recipes (`mergeSeedRecipes`), lineup, cooked logs, custom shop extras, shopping statuses, mise-en-place checks, and studio prefs (`src/lib/storage/localDb.ts`).
    - Interactive **Beli-style Pairwise Rank Duel Modal** (`src/lib/ranking/pairwiseRank.ts`, `src/components/PairwiseDuelModal.tsx`), **`◀ Older / Newer ▶` Stats period stepping** (`src/lib/stats/periodWindow.ts`), and **on-phone accent colour + corner feel tuner** in `src/App.tsx`.
-3. **Milestone M2 — Live Cloudflare Pages + Turso + Gemini Edge Wiring (`£0/mo`):**
-   - **Step 1 (✅ Completed):** Added Capacitor/GitHub Pages CORS (`functions/api/_auth.ts`, `clip.ts`, `generate.ts`, `sync.ts`), typed edge client (`src/lib/api/edgeClient.ts`) with prompts-as-data `?raw` imports and Sandbox fallback, `wrangler.jsonc`, and live UI wiring for Share-Sheet Clip, **✨ Generate Fresh Dish**, and **🔄 Sync Library & Outbox Now**.
-   - **Step 2 (Next):** Run `npx wrangler login`, provision free Turso DB (`src/db/schema.sql`), and configure `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `GEMINI_API_KEY`, and `HOUSEHOLD_SYNC_TOKEN` on Cloudflare Pages.
+3. **Milestone M2 — Live Cloudflare Pages + Turso + Gemini Edge Wiring (`✅ Completed, £0/mo`):**
+   - **Step 1 (✅ Completed):** Added Capacitor/GitHub Pages CORS (`functions/api/_auth.ts`, `clip.ts`, `generate.ts`, `sync.ts`), typed edge client (`src/lib/api/edgeClient.ts`), `wrangler.jsonc`, and live UI wiring for Share-Sheet Clip, **✨ Generate Fresh Dish**, and **🔄 Sync Library & Outbox Now**.
+   - **Step 2 (✅ Completed):** Created Turso DB `salt-and-sage` (`aws-eu-central-1`), applied `src/db/schema.sql` via `npm run db:push` (`scripts/push-turso-schema.mjs`), uploaded 4 encrypted secrets (`GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `HOUSEHOLD_SYNC_TOKEN`), deployed to `https://salt-and-sage.pages.dev`, and verified `401` unauth / `200` auth `/api/sync` + Capacitor CORS.
 4. **Milestone M3 — Garmin Fenix 8 + Mood Closed Loop (`garmin-sync/`):**
    - Daily mood/energy check-ins + scheduled Python 3.12 (`uv` + `python-garminconnect`) worker syncing Fenix 8 Body Battery, HRV, Sleep, and active kcal into Turso.

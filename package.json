@@ -12,7 +12,8 @@
     "test": "vitest run",
     "eval": "vitest run evals/",
     "cap:build": "tsc --noEmit && vite build --mode capacitor",
-    "cap:sync": "npm run cap:build && npx cap sync android"
+    "cap:sync": "npm run cap:build && npx cap sync android",
+    "db:push": "node scripts/push-turso-schema.mjs"
   },
   "dependencies": {
     "@capacitor-community/keep-awake": "^8.0.1",
