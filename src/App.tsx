@@ -255,6 +255,10 @@ export function App() {
   const [syncTokenInput, setSyncTokenInput] = useState(() => loadEdgePrefs().syncToken);
   const [activeLlmProvider, setActiveLlmProvider] = useState<EdgeLlmProvider>(() => loadEdgePrefs().provider);
   const [edgeBusy, setEdgeBusy] = useState<"clip" | "generate" | "sync" | null>(null);
+  const [edgeSyncFeedback, setEdgeSyncFeedback] = useState<{
+    tone: "ok" | "err" | "info";
+    text: string;
+  } | null>(null);
   const [cravingPromptInput, setCravingPromptInput] = useState("");
 
   const [recipes, setRecipes] = useState<HouseholdRecipeRecord[]>(() => [...SEED_HOUSEHOLD_RECIPES]);
@@ -654,6 +658,7 @@ export function App() {
 
   const handleSyncNow = async () => {
     setEdgeBusy("sync");
+    setEdgeSyncFeedback({ tone: "info", text: "⏳ Syncing household library & outbox to Turso…" });
     const outbox = await readOfflineOutbox();
     const { shoppingStates } = extractOutboxSyncPayload(outbox);
     const mergedStates: Array<{ ingredientKey: string; status: ShopItemStatus }> =
@@ -666,12 +671,19 @@ export function App() {
     });
     setEdgeBusy(null);
     if (!res.ok) {
+      setEdgeSyncFeedback({ tone: "err", text: `⚠️ ${res.message}` });
       notify(res.message);
       return;
     }
     await clearOfflineOutbox();
     setOutboxCount(0);
-    notify(`☁️ Synced ${recipes.length} recipes & ${mergedStates.length} shop states to Turso!`);
+    const timeLabel = new Date(res.data.syncedAt).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const summary = `☁️ Synced ${recipes.length} recipes & ${mergedStates.length} shop states at ${timeLabel}`;
+    setEdgeSyncFeedback({ tone: "ok", text: summary });
+    notify(summary);
   };
 
   const toggleOfflineMode = async () => {
@@ -2334,6 +2346,17 @@ export function App() {
                   {edgeBusy === "sync" ? "Syncing…" : "🔄 Sync Library & Outbox Now"}
                 </button>
               </div>
+              {edgeSyncFeedback && (
+                <div
+                  className={`p-2.5 rounded-xl text-xs font-semibold ${
+                    edgeSyncFeedback.tone === "err"
+                      ? "bg-amber-500/15 border border-amber-500/50"
+                      : "ks-subcard"
+                  }`}
+                >
+                  {edgeSyncFeedback.text}
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -2431,7 +2454,7 @@ export function App() {
         )}
 
         {toast && (
-          <div className="fixed bottom-4 right-4 max-w-sm px-4 py-3 rounded-xl ks-btn-primary text-xs font-bold shadow-lg z-50">
+          <div className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] right-4 left-4 sm:left-auto sm:max-w-sm px-4 py-3 rounded-xl ks-btn-primary text-xs font-bold shadow-lg z-50">
             {toast}
           </div>
         )}
