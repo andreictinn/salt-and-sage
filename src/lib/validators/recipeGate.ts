@@ -7,6 +7,15 @@ const NON_VEGAN_SHARED_BASE_PATTERN =
 const PLANT_DAIRY_EXCEPTIONS =
   /\b(coconut\s*milk|oat\s*milk|soy\s*milk|plant\s*yoghurt|coconut\s*yoghurt|peanut\s*butter)\b/i;
 
+export const HOUSEHOLD_OWNED_EQUIPMENT: ReadonlySet<string> = new Set([
+  "air_fryer",
+  "rice_cooker",
+  "cast_iron",
+  "slow_cooker",
+  "instant_pot",
+  "blender",
+]);
+
 export interface RecipeGateContext {
   knownCofidIds: ReadonlySet<string>;
   ownedEquipment: ReadonlySet<string>;

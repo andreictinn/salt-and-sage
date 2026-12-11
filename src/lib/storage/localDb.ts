@@ -22,7 +22,7 @@ export interface LineupEntry {
 export interface CookLogEntry {
   id: string;
   recipeId: string;
-  daysAgo: number;
+  cookedAt: number;
   dateLabel: string;
   portions: number;
   dinersMode: DinersMode;
@@ -122,7 +122,36 @@ export async function loadPersistedHouseholdState(): Promise<Partial<PersistedHo
   try {
     const row = await offlineDb.kv.get(STATE_SNAPSHOT_KEY);
     if (!row) return null;
-    return JSON.parse(row.valueJson) as Partial<PersistedHouseholdState>;
+    const parsed = JSON.parse(row.valueJson) as Partial<PersistedHouseholdState>;
+    const dayMs = 24 * 60 * 60 * 1000;
+    const refMs = row.updatedAt || Date.now();
+
+    if (Array.isArray(parsed.recipes)) {
+      parsed.recipes = parsed.recipes.map((rec) => {
+        const legacy = rec as HouseholdRecipeRecord & { lastCookedDaysAgo?: number | null };
+        if (legacy.lastCookedAt === undefined) {
+          const lastCookedAt =
+            typeof legacy.lastCookedDaysAgo === "number" ? refMs - legacy.lastCookedDaysAgo * dayMs : null;
+          const { lastCookedDaysAgo: _drop, ...rest } = legacy;
+          return { ...rest, lastCookedAt };
+        }
+        return rec;
+      });
+    }
+
+    if (Array.isArray(parsed.cookLogs)) {
+      parsed.cookLogs = parsed.cookLogs.map((log) => {
+        const legacy = log as CookLogEntry & { daysAgo?: number };
+        if (typeof legacy.cookedAt !== "number") {
+          const cookedAt = typeof legacy.daysAgo === "number" ? refMs - legacy.daysAgo * dayMs : refMs;
+          const { daysAgo: _drop, ...rest } = legacy;
+          return { ...rest, cookedAt };
+        }
+        return log;
+      });
+    }
+
+    return parsed;
   } catch {
     return null;
   }

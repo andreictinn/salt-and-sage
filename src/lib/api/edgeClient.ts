@@ -1,9 +1,7 @@
-import householdProfileMd from "../../../config/household_profile.md?raw";
-import clipRecipePromptMd from "../../../config/prompts/clip_recipe_url.md?raw";
-import generateRecipePromptMd from "../../../config/prompts/generate_recipe.md?raw";
 import type { DinersMode, RecipeContractV1 } from "../../contracts/recipe.v1";
 import type { HouseholdRecipeRecord } from "../../data/seedRecipes";
-import type { OutboxMutation, ShopItemStatus } from "../storage/localDb";
+import type { PulledHouseholdSnapshot } from "../../db/client";
+import type { CookLogEntry, OutboxMutation, ShopItemStatus, StudioPrefs } from "../storage/localDb";
 
 export type EdgeLlmProvider = "gemini" | "claude" | "openai";
 
@@ -58,16 +56,17 @@ export function buildHouseholdRecipeRecord(contract: RecipeContractV1): Househol
     partnerVerdict: null,
     rankOrder: null,
     timesCooked: 0,
-    lastCookedDaysAgo: null,
+    lastCookedAt: null,
     tweaks: [],
     lastFeel: null,
   };
 }
 
-async function postEdgeJson<T>(
+async function requestEdgeJson<T>(
   config: EdgeConnectionConfig,
+  method: "GET" | "POST",
   path: `/api/${string}`,
-  body: Record<string, unknown>,
+  body?: Record<string, unknown>,
   fetchImpl: typeof fetch = fetch,
 ): Promise<EdgeResult<T>> {
   const token = config.syncToken.trim();
@@ -89,12 +88,12 @@ async function postEdgeJson<T>(
 
   try {
     const res = await fetchImpl(resolveEdgeEndpoint(config.apiBaseUrl, path), {
-      method: "POST",
+      method,
       headers: {
-        "Content-Type": "application/json",
+        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
         "X-Household-Token": token,
       },
-      body: JSON.stringify(body),
+      ...(method === "POST" && body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 
     const json = (await res.json().catch(() => ({}))) as { error?: unknown } & T;
@@ -117,14 +116,14 @@ export async function clipRecipeViaEdge(
   params: { url: string; dinersMode: DinersMode },
   fetchImpl?: typeof fetch,
 ): Promise<EdgeResult<{ recipe: RecipeContractV1 }>> {
-  return postEdgeJson<{ recipe: RecipeContractV1 }>(
+  return requestEdgeJson<{ recipe: RecipeContractV1 }>(
     config,
+    "POST",
     "/api/clip",
     {
       url: params.url,
       dinersMode: params.dinersMode,
       provider: mapProviderToEdge(config.provider),
-      systemPromptMarkdown: clipRecipePromptMd,
     },
     fetchImpl,
   );
@@ -135,16 +134,28 @@ export async function generateDishViaEdge(
   params: { dinersMode: DinersMode; cravingPrompt: string },
   fetchImpl?: typeof fetch,
 ): Promise<EdgeResult<{ recipe: RecipeContractV1 }>> {
-  return postEdgeJson<{ recipe: RecipeContractV1 }>(
+  return requestEdgeJson<{ recipe: RecipeContractV1 }>(
     config,
+    "POST",
     "/api/generate",
     {
       dinersMode: params.dinersMode,
       cravingPrompt: params.cravingPrompt,
       provider: mapProviderToEdge(config.provider),
-      systemPromptMarkdown: generateRecipePromptMd,
-      householdProfileMarkdown: householdProfileMd,
     },
+    fetchImpl,
+  );
+}
+
+export async function pullHouseholdViaEdge(
+  config: EdgeConnectionConfig,
+  fetchImpl?: typeof fetch,
+): Promise<EdgeResult<{ ok: boolean } & PulledHouseholdSnapshot>> {
+  return requestEdgeJson<{ ok: boolean } & PulledHouseholdSnapshot>(
+    config,
+    "GET",
+    "/api/sync",
+    undefined,
     fetchImpl,
   );
 }
@@ -152,12 +163,34 @@ export async function generateDishViaEdge(
 export async function syncHouseholdViaEdge(
   config: EdgeConnectionConfig,
   params: {
-    recipes?: RecipeContractV1[];
+    recipes?: Array<
+      | RecipeContractV1
+      | Pick<
+          HouseholdRecipeRecord,
+          | "contract"
+          | "saved"
+          | "tier"
+          | "partnerVerdict"
+          | "rankOrder"
+          | "timesCooked"
+          | "lastCookedAt"
+          | "tweaks"
+          | "lastFeel"
+        >
+    >;
     shoppingStates?: Array<{ ingredientKey: string; status: ShopItemStatus }>;
+    cookLogs?: CookLogEntry[];
+    studioPrefs?: StudioPrefs;
   },
   fetchImpl?: typeof fetch,
 ): Promise<EdgeResult<{ ok: boolean; syncedAt: number }>> {
-  return postEdgeJson<{ ok: boolean; syncedAt: number }>(config, "/api/sync", params, fetchImpl);
+  return requestEdgeJson<{ ok: boolean; syncedAt: number }>(
+    config,
+    "POST",
+    "/api/sync",
+    params as Record<string, unknown>,
+    fetchImpl,
+  );
 }
 
 export function extractOutboxSyncPayload(mutations: readonly OutboxMutation[]): {

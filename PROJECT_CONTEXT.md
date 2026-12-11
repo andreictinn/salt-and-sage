@@ -4,8 +4,8 @@
 
 ## 1. Live Links & Tooling Status
 - **Public GitHub Repo:** `https://github.com/andreictinn/salt-and-sage` (Release `v0.1.0` published; `<60s` GitHub Actions CI green).
-- **Live Cloudflare Pages + Edge Backend (`£0/mo`):** `https://salt-and-sage.pages.dev` (Turso `libSQL` EU-Central `salt-and-sage` + Google AI Studio `GEMINI_API_KEY` + `HOUSEHOLD_SYNC_TOKEN` encrypted secrets).
-- **Live Installable HTTPS WebAPK:** `https://andreictinn.github.io/salt-and-sage/` (auto-deployed via `.github/workflows/deploy-pages.yml`).
+- **Live Cloudflare Pages Edge Backend (`£0/mo`):** `https://salt-and-sage.pages.dev` (Turso `libSQL` EU-Central `salt-and-sage` + Google AI Studio `GEMINI_API_KEY` + `HOUSEHOLD_SYNC_TOKEN` encrypted secrets).
+- **Standalone Android App (Capacitor):** `uk.saltandsage.app` (`npm run cap:sync` -> `android/`, standalone native APK — no Chrome WebAPK).
 - **Local PC Tooling Installed & Ready:**
   - Node.js (`v26.14`), `npm`, `git`, and `gh` (authenticated as `andreictinn`).
   - Official Google **Android CLI**: `C:\Users\Andrei\AppData\AndroidCLI\android.exe`

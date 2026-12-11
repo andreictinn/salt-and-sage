@@ -21,17 +21,27 @@ export function getPeriodBounds(horizon: StatsHorizon, rawOffset: number): Perio
   return { minDaysAgo: offset * 30, maxDaysAgo: offset * 30 + 29 };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Filters cook logs to those falling within the stepped period window.
+ * Supports epoch `cookedAt` timestamps (preferred) or legacy `daysAgo` values.
  */
-export function filterLogsByPeriod<T extends { daysAgo: number }>(
+export function filterLogsByPeriod<T extends { cookedAt?: number; daysAgo?: number }>(
   logs: readonly T[],
   horizon: StatsHorizon,
   offset: number,
+  nowMs: number = Date.now(),
 ): T[] {
   const bounds = getPeriodBounds(horizon, offset);
   if (!bounds) return [...logs];
-  return logs.filter((l) => l.daysAgo >= bounds.minDaysAgo && l.daysAgo <= bounds.maxDaysAgo);
+  return logs.filter((l) => {
+    const daysAgo =
+      typeof l.cookedAt === "number"
+        ? Math.max(0, Math.floor((nowMs - l.cookedAt) / DAY_MS))
+        : (l.daysAgo ?? 0);
+    return daysAgo >= bounds.minDaysAgo && daysAgo <= bounds.maxDaysAgo;
+  });
 }
 
 /**

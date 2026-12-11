@@ -1,6 +1,8 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { CookTab } from "./components/CookTab";
 import { PairwiseDuelModal } from "./components/PairwiseDuelModal";
-import { StepTokenText } from "./components/StepTokenText";
+import { RatingModal } from "./components/RatingModal";
+import { SettingsTab } from "./components/SettingsTab";
 import type { DinersMode } from "./contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
 import { type HouseholdRecipeRecord, SEED_HOUSEHOLD_RECIPES } from "./data/seedRecipes";
@@ -11,6 +13,7 @@ import {
   extractOutboxSyncPayload,
   generateDishViaEdge,
   isEdgeArmed,
+  pullHouseholdViaEdge,
   syncHouseholdViaEdge,
 } from "./lib/api/edgeClient";
 import {
@@ -20,12 +23,11 @@ import {
 } from "./lib/costing/uk-supermarkets";
 import {
   type SharedRecipePayload,
-  cancelKitchenTimerNotification,
-  scheduleKitchenTimerNotification,
   setNativeKeepAwake,
   subscribeNativeBackButton,
   subscribeShareIntent,
 } from "./lib/native/androidBridge";
+import { getCooldownStatus } from "./lib/nutrition/cofid";
 import { calculateHouseholdRecipeBreakdown } from "./lib/nutrition/splitPanMath";
 import {
   type PairwiseDuelSession,
@@ -156,11 +158,14 @@ const HOME_WIDGETS = [
   { id: "garmin_preview", label: "⌚ Fenix 8 + Mood Bridge" },
 ] as const;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BOOT_NOW_MS = Date.now();
+
 const INITIAL_LOGS: CookLogEntry[] = [
   {
     id: "log_1",
     recipeId: "r_vegan_gochujang_udon",
-    daysAgo: 0,
+    cookedAt: BOOT_NOW_MS - 3600_000,
     dateLabel: "Today · Shared Dinner",
     portions: 4,
     dinersMode: "partner_vegan",
@@ -172,7 +177,7 @@ const INITIAL_LOGS: CookLogEntry[] = [
   {
     id: "log_2",
     recipeId: "r_solo_gochujang_beef",
-    daysAgo: 9,
+    cookedAt: BOOT_NOW_MS - 9 * DAY_MS,
     dateLabel: "9d ago · Andrei Work Prep",
     portions: 4,
     dinersMode: "just_me",
@@ -184,7 +189,7 @@ const INITIAL_LOGS: CookLogEntry[] = [
   {
     id: "log_3",
     recipeId: "r_split_harissa",
-    daysAgo: 38,
+    cookedAt: BOOT_NOW_MS - 38 * DAY_MS,
     dateLabel: "Last Month · Sunday Split-Pan",
     portions: 4,
     dinersMode: "both_of_us",
@@ -254,7 +259,7 @@ export function App() {
   const [edgeBaseUrl, setEdgeBaseUrl] = useState(() => loadEdgePrefs().apiBaseUrl);
   const [syncTokenInput, setSyncTokenInput] = useState(() => loadEdgePrefs().syncToken);
   const [activeLlmProvider, setActiveLlmProvider] = useState<EdgeLlmProvider>(() => loadEdgePrefs().provider);
-  const [edgeBusy, setEdgeBusy] = useState<"clip" | "generate" | "sync" | null>(null);
+  const [edgeBusy, setEdgeBusy] = useState<"clip" | "generate" | "sync" | "pull" | null>(null);
   const [edgeSyncFeedback, setEdgeSyncFeedback] = useState<{
     tone: "ok" | "err" | "info";
     text: string;
@@ -289,6 +294,7 @@ export function App() {
     "both_loved" | "partner_liked" | "solo_only"
   >("both_loved");
   const [ratingTweakChip, setRatingTweakChip] = useState<string | null>(null);
+  const [ratingFeel, setRatingFeel] = useState("Energised & Sharp");
   const [duelSession, setDuelSession] = useState<PairwiseDuelSession | null>(null);
   const [sharedClip, setSharedClip] = useState<SharedRecipePayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -541,9 +547,11 @@ export function App() {
     };
   }, [lineup, recipes, shopStatus, customShopExtras, supermarket]);
 
+  const isOfflineNow = () => offlineSim || (typeof navigator !== "undefined" && navigator.onLine === false);
+
   const updateItemShopStatus = async (cofidId: string, nextStatus: ShopItemStatus) => {
     setShopStatus((prev) => ({ ...prev, [cofidId]: nextStatus }));
-    if (offlineSim) {
+    if (isOfflineNow()) {
       const queued = await enqueueOfflineMutation("shopping_status", { cofidId, nextStatus });
       setOutboxCount((c) => Math.max(queued, c + 1));
     }
@@ -566,7 +574,7 @@ export function App() {
     };
     setCustomShopExtras((prev) => [extra, ...prev]);
     setNewExtraName("");
-    if (offlineSim) {
+    if (isOfflineNow()) {
       const queued = await enqueueOfflineMutation("shopping_status", { customExtraAdded: extra });
       setOutboxCount((c) => Math.max(queued, c + 1));
     }
@@ -577,7 +585,7 @@ export function App() {
     setCustomShopExtras((prev) =>
       prev.map((item) => (item.id === id ? { ...item, status: nextStatus } : item)),
     );
-    if (offlineSim) {
+    if (isOfflineNow()) {
       const queued = await enqueueOfflineMutation("shopping_status", { customExtraId: id, nextStatus });
       setOutboxCount((c) => Math.max(queued, c + 1));
     }
@@ -585,6 +593,11 @@ export function App() {
 
   const removeCustomExtra = (id: string) => {
     setCustomShopExtras((prev) => prev.filter((item) => item.id !== id));
+    if (isOfflineNow()) {
+      void enqueueOfflineMutation("shopping_status", { customExtraRemovedId: id }).then((queued) =>
+        setOutboxCount((c) => Math.max(queued, c + 1)),
+      );
+    }
   };
 
   const edgeConfig = useMemo(
@@ -658,7 +671,7 @@ export function App() {
 
   const handleSyncNow = async () => {
     setEdgeBusy("sync");
-    setEdgeSyncFeedback({ tone: "info", text: "⏳ Syncing household library & outbox to Turso…" });
+    setEdgeSyncFeedback({ tone: "info", text: "⏳ Syncing household library, logs & outbox to Turso…" });
     const outbox = await readOfflineOutbox();
     const { shoppingStates } = extractOutboxSyncPayload(outbox);
     const mergedStates: Array<{ ingredientKey: string; status: ShopItemStatus }> =
@@ -666,8 +679,29 @@ export function App() {
         ? shoppingStates
         : Object.entries(shopStatus).map(([ingredientKey, status]) => ({ ingredientKey, status }));
     const res = await syncHouseholdViaEdge(edgeConfig, {
-      recipes: recipes.map((r) => r.contract),
+      recipes: recipes.map((r) => ({
+        contract: r.contract,
+        saved: r.saved,
+        tier: r.tier,
+        partnerVerdict: r.partnerVerdict,
+        rankOrder: r.rankOrder,
+        timesCooked: r.timesCooked,
+        lastCookedAt: r.lastCookedAt,
+        tweaks: r.tweaks,
+        lastFeel: r.lastFeel,
+      })),
       shoppingStates: mergedStates,
+      cookLogs,
+      studioPrefs: {
+        themeId,
+        customAccentHex,
+        cornerStyle,
+        kitchenName,
+        chefAvatar,
+        cardDensity,
+        supermarket,
+        pinnedWidgets,
+      },
     });
     setEdgeBusy(null);
     if (!res.ok) {
@@ -681,7 +715,77 @@ export function App() {
       hour: "2-digit",
       minute: "2-digit",
     });
-    const summary = `☁️ Synced ${recipes.length} recipes & ${mergedStates.length} shop states at ${timeLabel}`;
+    const summary = `☁️ Synced ${recipes.length} recipes, ${cookLogs.length} logs & ${mergedStates.length} shop states at ${timeLabel}`;
+    setEdgeSyncFeedback({ tone: "ok", text: summary });
+    notify(summary);
+  };
+
+  const handlePullFromEdge = async () => {
+    setEdgeBusy("pull");
+    setEdgeSyncFeedback({ tone: "info", text: "⬇️ Pulling household state from Turso…" });
+    const res = await pullHouseholdViaEdge(edgeConfig);
+    setEdgeBusy(null);
+    if (!res.ok) {
+      setEdgeSyncFeedback({ tone: "err", text: `⚠️ ${res.message}` });
+      notify(res.message);
+      return;
+    }
+
+    const pulled = res.data;
+    if (pulled.recipes.length > 0) {
+      setRecipes((prev) => {
+        const byId = new Map(prev.map((r) => [r.contract.id, r]));
+        for (const remote of pulled.recipes) {
+          const existing = byId.get(remote.contract.id);
+          const base = existing ?? buildHouseholdRecipeRecord(remote.contract);
+          byId.set(remote.contract.id, {
+            ...base,
+            contract: remote.contract,
+            saved: remote.saved,
+            tier: remote.tier,
+            partnerVerdict: remote.partnerVerdict,
+            rankOrder: remote.rankOrder,
+            timesCooked: remote.timesCooked,
+            lastCookedAt: remote.lastCookedAt,
+            tweaks: remote.tweaks,
+            lastFeel: remote.lastFeel,
+          });
+        }
+        return Array.from(byId.values());
+      });
+    }
+
+    if (pulled.shoppingStates.length > 0) {
+      setShopStatus((prev) => {
+        const next = { ...prev };
+        for (const st of pulled.shoppingStates) {
+          next[st.ingredientKey] = st.status;
+        }
+        return next;
+      });
+    }
+
+    if (pulled.cookLogs.length > 0) {
+      setCookLogs((prev) => {
+        const byId = new Map(prev.map((l) => [l.id, l]));
+        for (const log of pulled.cookLogs) {
+          byId.set(log.id, log);
+        }
+        return Array.from(byId.values()).sort((a, b) => b.cookedAt - a.cookedAt);
+      });
+    }
+
+    if (pulled.studioPrefs) {
+      const p = pulled.studioPrefs;
+      if (p.themeId) setThemeId(p.themeId);
+      if (p.kitchenName) setKitchenName(p.kitchenName);
+      if (p.chefAvatar) setChefAvatar(p.chefAvatar);
+      if (p.cardDensity) setCardDensity(p.cardDensity);
+      if (p.supermarket) setSupermarket(p.supermarket);
+      if (p.pinnedWidgets) setPinnedWidgets(p.pinnedWidgets);
+    }
+
+    const summary = `⬇️ Pulled ${pulled.recipes.length} recipes & ${pulled.cookLogs.length} logs from Turso!`;
     setEdgeSyncFeedback({ tone: "ok", text: summary });
     notify(summary);
   };
@@ -704,11 +808,9 @@ export function App() {
         notify(`⚠️ 5G Restored, but Edge sync failed (${res.message}). Kept ${synced} items in Dexie.`);
         return;
       }
-      await clearOfflineOutbox();
-      setOutboxCount(0);
       setOfflineSim(false);
       if (synced > 0) {
-        notify(`📶 5G Restored: ${synced} offline IndexedDB mutations synced locally!`);
+        notify(`📶 5G Restored: ${synced} offline mutations preserved in Dexie outbox.`);
       }
     } else {
       setOfflineSim(true);
@@ -741,9 +843,7 @@ export function App() {
     const inLineup = new Set(lineup.map((l) => l.recipeId));
     const pool = recipes.filter(
       (r) =>
-        r.tier !== "BLACKLIST" &&
-        !(r.lastCookedDaysAgo !== null && r.lastCookedDaysAgo < 30) &&
-        !inLineup.has(r.contract.id),
+        r.tier !== "BLACKLIST" && !getCooldownStatus(r.lastCookedAt).locked && !inLineup.has(r.contract.id),
     );
     if (pool.length === 0) {
       notify("Every eligible non-cooldown recipe is already in your lineup!");
@@ -818,10 +918,13 @@ export function App() {
     if (!ratingModalRecipeId) return;
     const rec = recipes.find((r) => r.contract.id === ratingModalRecipeId);
     if (!rec) return;
+    const nowMs = Date.now();
+    const lineupEntry = lineup.find((l) => l.recipeId === rec.contract.id);
+    const loggedPortions = lineupEntry?.portions ?? rec.contract.defaultPortions;
     const breakdown = calculateHouseholdRecipeBreakdown(
       rec.contract,
       UK_COFID_CATALOG,
-      rec.contract.defaultPortions,
+      loggedPortions,
       supermarket,
     );
 
@@ -835,34 +938,34 @@ export function App() {
         tier: ratingTier,
         partnerVerdict: ratingPartnerVerdict,
         timesCooked: r.timesCooked + 1,
-        lastCookedDaysAgo: 0,
+        lastCookedAt: nowMs,
         tweaks: nextTweaks,
-        lastFeel: "Energised & Sharp",
+        lastFeel: ratingFeel,
       };
     });
 
     setRecipes(updatedAfterLog);
 
     const newLog: CookLogEntry = {
-      id: `log_${Date.now()}`,
+      id: `log_${nowMs}`,
       recipeId: rec.contract.id,
-      daysAgo: 0,
+      cookedAt: nowMs,
       dateLabel: "Today · Just Logged",
-      portions: rec.contract.defaultPortions,
+      portions: loggedPortions,
       dinersMode: rec.contract.dinersMode,
       supermarket,
       portionGbp: breakdown.proRataPortionCostGbp,
       partnerVerdict: ratingPartnerVerdict,
-      feel: "Energised & Sharp",
+      feel: ratingFeel,
     };
 
     setCookLogs((prev) => [newLog, ...prev]);
     setLineup((prev) => prev.filter((l) => l.recipeId !== rec.contract.id));
     setRatingModalRecipeId(null);
     setRatingTweakChip(null);
-    if (offlineSim) {
-      await enqueueOfflineMutation("cook_log", newLog);
-      setOutboxCount((c) => c + 1);
+    if (isOfflineNow()) {
+      const queued = await enqueueOfflineMutation("cook_log", newLog);
+      setOutboxCount((c) => Math.max(queued, c + 1));
     }
     notify(`🎉 Logged "${rec.contract.title}"! 30-day repeat cooldown started.`);
     startPairwiseDuelForRecipe(rec.contract.id, ratingTier, updatedAfterLog);
@@ -873,11 +976,9 @@ export function App() {
     throw new Error("Seed library cannot be empty");
   }
   const activeCookRecord = recipes.find((r) => r.contract.id === activeCookId) ?? fallbackRecord;
+  const activeCookLineupEntry = lineup.find((l) => l.recipeId === activeCookRecord.contract.id);
+  const activeCookPortions = activeCookLineupEntry?.portions ?? activeCookRecord.contract.defaultPortions;
   const activeStepIndex = Math.min(activeCookStep, activeCookRecord.contract.steps.length - 1);
-  const currentStep = activeCookRecord.contract.steps[activeStepIndex] ?? activeCookRecord.contract.steps[0];
-  if (!currentStep) {
-    throw new Error("Recipe must contain at least one cooking step");
-  }
 
   // Filtered Stats by Day / Week / Month / All-Time Totals + ◀ Older / Newer ▶ period stepping
   const filteredLogs = useMemo(
@@ -935,12 +1036,30 @@ export function App() {
   const neededShopCount =
     shoppingBasket.storeItems.filter((x) => x.status !== "in_trolley").length + neededExtrasCount;
 
+  const comebackGem = useMemo(() => {
+    const candidates = recipes
+      .filter((r) => r.tier === "S" && r.lastCookedAt !== null && !getCooldownStatus(r.lastCookedAt).locked)
+      .sort((a, b) => (a.lastCookedAt ?? 0) - (b.lastCookedAt ?? 0));
+    const top = candidates[0];
+    if (!top) return null;
+    const status = getCooldownStatus(top.lastCookedAt);
+    return {
+      title: `${top.contract.heroEmoji} ${top.contract.title}`,
+      daysAgo: status.daysAgo ?? 30,
+      verdict: top.partnerVerdict === "both_loved" ? "😍 Both Loved" : "⭐ S-Tier",
+    };
+  }, [recipes]);
+
   const shellStyle = useMemo<CSSProperties>(() => {
     const vars: Record<string, string> = {
       "--ks-radius": CORNER_RADIUS_MAP[cornerStyle],
     };
     if (customAccentHex) {
       vars["--ks-accent"] = customAccentHex;
+      // Ensure accessible foreground contrast for bright amber accents
+      if (customAccentHex.toLowerCase() === "#d97706") {
+        vars["--ks-accent-ink"] = "#18181b";
+      }
     }
     return vars as CSSProperties;
   }, [customAccentHex, cornerStyle]);
@@ -1257,7 +1376,10 @@ export function App() {
                       {statsSummary.plantCount}{" "}
                       <span className="text-xs font-normal ks-muted">/ 30 unique plants</span>
                     </div>
-                    <div className="text-xs ks-muted">🔥 3-Week Sunday Prep Streak</div>
+                    <div className="text-xs ks-muted">
+                      🍳 {filteredLogs.length} cook{filteredLogs.length === 1 ? "" : "s"} ·{" "}
+                      {statsSummary.portions} portions ({activePeriodLabel})
+                    </div>
                   </div>
                 )}
                 {pinnedWidgets.includes("budget_pulse") && (
@@ -1274,8 +1396,19 @@ export function App() {
                 {pinnedWidgets.includes("comeback_gem") && (
                   <div className="ks-card p-3.5 space-y-1">
                     <div className="text-xs font-bold">🔁 &gt;30d Household S-Tier</div>
-                    <div className="text-sm font-bold truncate">🍜 Crispy Gochujang Tofu Udon</div>
-                    <div className="text-xs ks-muted">😍 Both Loved · 44d since last cook</div>
+                    {comebackGem ? (
+                      <>
+                        <div className="text-sm font-bold truncate">{comebackGem.title}</div>
+                        <div className="text-xs ks-muted">
+                          {comebackGem.verdict} · {comebackGem.daysAgo}d since last cook
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-sm font-bold">All S-Tier dishes fresh!</div>
+                        <div className="text-xs ks-muted">Cook &amp; rate more meals to build history</div>
+                      </>
+                    )}
                   </div>
                 )}
                 {pinnedWidgets.includes("garmin_preview") && (
@@ -1506,7 +1639,8 @@ export function App() {
                   .filter((r) => dinersFilter === "all" || r.contract.dinersMode === dinersFilter)
                   .filter((r) => cravingFilter === "All" || r.contract.cravingTags.includes(cravingFilter))
                   .map((rec) => {
-                    const inCooldown = rec.lastCookedDaysAgo !== null && rec.lastCookedDaysAgo < 30;
+                    const cooldown = getCooldownStatus(rec.lastCookedAt);
+                    const inCooldown = cooldown.locked;
                     const inLineup = lineup.some((l) => l.recipeId === rec.contract.id);
                     const calc = calculateHouseholdRecipeBreakdown(
                       rec.contract,
@@ -1524,9 +1658,7 @@ export function App() {
                             {DINERS_LABELS[rec.contract.dinersMode].pill}
                           </span>
                           {inCooldown ? (
-                            <span className="font-semibold">
-                              🔒 {30 - (rec.lastCookedDaysAgo ?? 0)}d Cooldown
-                            </span>
+                            <span className="font-semibold">🔒 {cooldown.daysRemaining}d Cooldown</span>
                           ) : (
                             <span className="font-mono">
                               ~£{calc.proRataPortionCostGbp.toFixed(2)}/p ({activeStore.label})
@@ -1556,7 +1688,7 @@ export function App() {
                             View Mise en Place &amp; Steps →
                           </button>
                           {inCooldown ? (
-                            <span className="ks-muted italic">Cooked {rec.lastCookedDaysAgo}d ago</span>
+                            <span className="ks-muted italic">Cooked {cooldown.daysAgo}d ago</span>
                           ) : inLineup ? (
                             <span className="font-bold">✓ In Lineup</span>
                           ) : (
@@ -1842,226 +1974,40 @@ export function App() {
         )}
 
         {/* TAB 3: CHEF COOK MODE (SPLIT-SCREEN + MISE EN PLACE + PARTNER SPLIT) */}
+        {/* TAB 3: TABLET LANDSCAPE SPLIT-SCREEN CHEF COOK MODE */}
         {activeTab === "cook" && (
-          <section className="space-y-3">
-            <div className="ks-card p-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={activeCookRecord.contract.id}
-                  onChange={(e) => {
-                    setActiveCookId(e.target.value);
-                    setActiveCookStep(0);
-                    setTimerRunning(false);
-                    setTimerRemaining(null);
-                  }}
-                  className="px-3 py-1.5 rounded-xl ks-subcard text-xs sm:text-sm font-bold"
-                  aria-label="Select recipe to cook"
-                >
-                  {recipes.map((r) => (
-                    <option key={r.contract.id} value={r.contract.id}>
-                      {r.contract.heroEmoji} {r.contract.title}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-xs px-2.5 py-1 rounded-full ks-badge font-semibold">
-                  {DINERS_LABELS[activeCookRecord.contract.dinersMode].pill}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setCookDetailMode((m) => (m === "detailed" ? "recap" : "detailed"))}
-                  className="px-3 py-1.5 rounded-xl ks-btn-outline font-semibold"
-                >
-                  {cookDetailMode === "detailed" ? "👨‍🍳 Detailed Chef Guide" : "⚡ Quick Recap Mode"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void toggleScreenWakeLock()}
-                  className={`px-3 py-1.5 rounded-xl font-semibold ${wakeLockActive ? "ks-btn-primary" : "ks-btn-outline"}`}
-                >
-                  {wakeLockActive ? "🔆 Screen Wake Lock ON" : "🌙 Wake Lock Off"}
-                </button>
-              </div>
-            </div>
-
-            {/* Part 1: Mise en Place */}
-            <div className="ks-card p-4 space-y-2">
-              <div className="text-xs font-bold uppercase tracking-wider">
-                🔪 Part 1 · Before You Turn On the Hob (Mise en Place)
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {activeCookRecord.contract.miseEnPlace.map((item, idx) => {
-                  const key = `${activeCookRecord.contract.id}_${idx}`;
-                  const done = Boolean(miseChecked[key]);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setMiseChecked((p) => ({ ...p, [key]: !done }))}
-                      className={`ks-subcard p-2.5 text-xs text-left flex items-start gap-2 ${done ? "opacity-55 line-through" : ""}`}
-                    >
-                      <span className="w-5 h-5 rounded ks-card flex items-center justify-center font-bold shrink-0">
-                        {done ? "✓" : idx + 1}
-                      </span>
-                      <span>{item}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Part 2: Tablet Landscape Split-Screen */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <div className="md:col-span-5 ks-card p-4 space-y-3">
-                <div className="text-xs font-bold uppercase tracking-wider ks-muted">
-                  Scaled UK Metric Ingredients ({activeCookRecord.contract.defaultPortions} Portions)
-                </div>
-                <div className="space-y-1 text-xs">
-                  {activeCookRecord.contract.ingredients.map((ing) => (
-                    <div
-                      key={`${ing.cofidId}-${ing.role}`}
-                      className="flex items-center justify-between py-1 border-b border-[var(--ks-border)]"
-                    >
-                      <span>
-                        {ing.role === "omnivore_split" ? "👤 " : ing.role === "vegan_split" ? "🌱 " : ""}
-                        {ing.ukIngredientName}
-                      </span>
-                      <span className="font-mono font-bold">{ing.rawWeightGrams}g</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="ks-subcard p-3 text-xs space-y-1">
-                  <div className="font-bold">📦 Batch &amp; Reheat Engineering</div>
-                  <div>
-                    <strong>Keep Separate:</strong> {activeCookRecord.contract.batchKeepSeparateNote}
-                  </div>
-                  <div className="ks-muted">
-                    <strong>Reheat:</strong> {activeCookRecord.contract.reheatInstructions}
-                  </div>
-                </div>
-              </div>
-
-              <div className="md:col-span-7 ks-card p-5 flex flex-col justify-between space-y-4">
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold uppercase tracking-wider">
-                      🔥 Step {activeStepIndex + 1} of {activeCookRecord.contract.steps.length}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-full ks-badge font-semibold">
-                      {currentStep.heatAndPanCue}
-                    </span>
-                  </div>
-
-                  <p className="text-base sm:text-lg leading-relaxed font-medium">
-                    <StepTokenText
-                      text={
-                        cookDetailMode === "detailed"
-                          ? currentStep.detailedInstruction
-                          : currentStep.quickRecap
-                      }
-                      recipe={activeCookRecord.contract}
-                      catalog={UK_COFID_CATALOG}
-                      targetPortions={activeCookRecord.contract.defaultPortions}
-                    />
-                  </p>
-
-                  {currentStep.partnerSplitNote && (
-                    <div className="p-3 rounded-xl ks-badge text-xs font-medium">
-                      🔀 <strong>Partner Split-Pan Note:</strong> {currentStep.partnerSplitNote}
-                    </div>
-                  )}
-
-                  {cookDetailMode === "detailed" && (
-                    <div className="p-3 rounded-xl ks-subcard text-xs">
-                      👀 <strong>Sensory Doneness Cue:</strong> {currentStep.sensoryDonenessCue}
-                    </div>
-                  )}
-
-                  {currentStep.timerSeconds > 0 && (
-                    <div className="p-3 rounded-xl ks-subcard flex items-center justify-between">
-                      <div className="font-mono text-lg font-bold">
-                        ⏱️ {Math.floor((timerRemaining ?? currentStep.timerSeconds) / 60)}:
-                        {String((timerRemaining ?? currentStep.timerSeconds) % 60).padStart(2, "0")}
-                      </div>
-                      <div className="flex gap-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextRunning = !timerRunning;
-                            const duration = timerRemaining ?? currentStep.timerSeconds;
-                            if (timerRemaining === null) {
-                              setTimerRemaining(currentStep.timerSeconds);
-                            }
-                            setTimerRunning(nextRunning);
-                            if (nextRunning) {
-                              void scheduleKitchenTimerNotification(
-                                duration,
-                                activeCookRecord.contract.title,
-                              );
-                            } else {
-                              void cancelKitchenTimerNotification();
-                            }
-                          }}
-                          className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold"
-                        >
-                          {timerRunning ? "⏸ Pause" : "▶ Start Timer"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTimerRunning(false);
-                            setTimerRemaining(currentStep.timerSeconds);
-                            void cancelKitchenTimerNotification();
-                          }}
-                          className="px-3 py-1.5 rounded-xl ks-btn-outline"
-                        >
-                          Reset
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    disabled={activeStepIndex === 0}
-                    onClick={() => {
-                      setActiveCookStep((s) => Math.max(0, s - 1));
-                      setTimerRunning(false);
-                      setTimerRemaining(null);
-                    }}
-                    className="py-3 rounded-xl ks-btn-outline text-sm font-bold disabled:opacity-40"
-                  >
-                    ← Previous
-                  </button>
-                  {activeStepIndex < activeCookRecord.contract.steps.length - 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveCookStep((s) => s + 1);
-                        setTimerRunning(false);
-                        setTimerRemaining(null);
-                      }}
-                      className="py-3 rounded-xl ks-btn-primary text-sm font-bold"
-                    >
-                      Next Step →
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setRatingModalRecipeId(activeCookRecord.contract.id)}
-                      className="py-3 rounded-xl ks-btn-primary text-sm font-bold"
-                    >
-                      🎉 Finish &amp; Rate Meal
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
+          <CookTab
+            recipes={recipes}
+            activeCookRecord={activeCookRecord}
+            targetPortions={activeCookPortions}
+            activeStepIndex={activeStepIndex}
+            cookDetailMode={cookDetailMode}
+            miseChecked={miseChecked}
+            wakeLockActive={wakeLockActive}
+            timerRemaining={timerRemaining}
+            timerRunning={timerRunning}
+            dinersPillLabel={DINERS_LABELS[activeCookRecord.contract.dinersMode].pill}
+            catalog={UK_COFID_CATALOG}
+            onSelectRecipe={(recipeId) => {
+              setActiveCookId(recipeId);
+              setActiveCookStep(0);
+              setTimerRunning(false);
+              setTimerRemaining(null);
+            }}
+            onToggleDetailMode={() => setCookDetailMode((m) => (m === "detailed" ? "recap" : "detailed"))}
+            onToggleWakeLock={() => void toggleScreenWakeLock()}
+            onToggleMise={(key) => setMiseChecked((p) => ({ ...p, [key]: !p[key] }))}
+            onStepChange={(nextStep) => {
+              setActiveCookStep(nextStep);
+              setTimerRunning(false);
+              setTimerRemaining(null);
+            }}
+            onTimerUpdate={(remaining, running) => {
+              setTimerRemaining(remaining);
+              setTimerRunning(running);
+            }}
+            onOpenRatingModal={(recipeId) => setRatingModalRecipeId(recipeId)}
+          />
         )}
 
         {/* TAB 4: RANKED HOUSEHOLD COOKBOOK */}
@@ -2110,8 +2056,8 @@ export function App() {
                       </button>
                     )}
                     <span className="text-xs px-2.5 py-1 rounded-lg ks-card font-semibold">
-                      {r.lastCookedDaysAgo !== null && r.lastCookedDaysAgo < 30
-                        ? `🔒 ${30 - r.lastCookedDaysAgo}d cooldown`
+                      {getCooldownStatus(r.lastCookedAt).locked
+                        ? `🔒 ${getCooldownStatus(r.lastCookedAt).daysRemaining}d cooldown`
                         : "✅ Eligible Repeat"}
                     </span>
                   </div>
@@ -2246,119 +2192,25 @@ export function App() {
 
         {/* TAB 6: HOUSEHOLD RULES, SANDBOX AUTH & PLUGGABLE AI */}
         {activeTab === "settings" && (
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="ks-card p-4 space-y-3">
-              <h2 className="ks-heading text-base font-bold">
-                Household Dietary Invariants (`config/household_profile.md`)
-              </h2>
-              <ul className="text-xs space-y-2 ks-subcard p-3.5">
-                <li>
-                  🚫 <strong>Permanent Protein Ban:</strong> Zero whole fish, seafood, prawns, salmon, cod,
-                  tuna, or shellfish across all modes.
-                </li>
-                <li>
-                  👤 <strong>Just Me (Andrei):</strong> Fermented sauces/pastes (Thai red curry paste with
-                  shrimp paste, fish sauce, oyster sauce, Worcestershire) ARE allowed.
-                </li>
-                <li>
-                  👩‍❤️‍👨 <strong>Both of Us / Partner Vegan:</strong> Shared bases are strictly 100% vegan with
-                  explicit <code>partnerSplitNote</code> protein/topping divergence.
-                </li>
-              </ul>
-
-              <div className="ks-subcard p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <div className="font-bold">💾 Local On-Device Dexie Storage</div>
-                  <div className="ks-muted">
-                    {hydrated
-                      ? "Active — lineup, shop statuses, extras, logs & theme persist across reloads."
-                      : "Hydrating local IndexedDB…"}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void resetLocalDemoData()}
-                  className="px-3 py-1.5 rounded-xl ks-btn-outline font-semibold"
-                >
-                  ♻️ Reset Local Data
-                </button>
-              </div>
-            </div>
-
-            <div className="ks-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="ks-heading text-base font-bold">£0 Edge Sync &amp; Pluggable LLM Adapter</h2>
-                <span className="text-xs px-2.5 py-0.5 rounded-full ks-badge font-semibold">
-                  {edgeArmed ? "🟢 Edge Armed" : "🛡️ Sandbox Mode"}
-                </span>
-              </div>
-              <div className="flex gap-1.5 text-xs">
-                {(["gemini", "claude", "openai"] as const).map((prov) => (
-                  <button
-                    key={prov}
-                    type="button"
-                    onClick={() => {
-                      setActiveLlmProvider(prov);
-                      notify(`Switched LLM adapter to ${prov.toUpperCase()}`);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl font-bold uppercase ${activeLlmProvider === prov ? "ks-btn-primary" : "ks-btn-outline"}`}
-                  >
-                    {prov}
-                  </button>
-                ))}
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="edge-base-url" className="text-xs font-semibold block">
-                  Cloudflare Pages Edge URL (required for Capacitor APK / GitHub Pages)
-                </label>
-                <input
-                  id="edge-base-url"
-                  type="url"
-                  value={edgeBaseUrl}
-                  onChange={(e) => setEdgeBaseUrl(e.target.value)}
-                  placeholder="https://salt-and-sage.pages.dev (leave blank if hosted on Pages)"
-                  className="w-full px-3 py-2 rounded-xl text-xs ks-subcard font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="sync-token" className="text-xs font-semibold block">
-                  Household Sync Token (leaves unauthenticated visitors in safe local Sandbox Mode)
-                </label>
-                <input
-                  id="sync-token"
-                  type="password"
-                  value={syncTokenInput}
-                  onChange={(e) => setSyncTokenInput(e.target.value)}
-                  placeholder="Optional X-Household-Token for live Cloudflare/Turso sync"
-                  className="w-full px-3 py-2 rounded-xl text-xs ks-subcard"
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                <span className="ks-muted">
-                  Outbox queued: <strong>{outboxCount}</strong>
-                </span>
-                <button
-                  type="button"
-                  disabled={edgeBusy === "sync"}
-                  onClick={() => void handleSyncNow()}
-                  className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold disabled:opacity-50"
-                >
-                  {edgeBusy === "sync" ? "Syncing…" : "🔄 Sync Library & Outbox Now"}
-                </button>
-              </div>
-              {edgeSyncFeedback && (
-                <div
-                  className={`p-2.5 rounded-xl text-xs font-semibold ${
-                    edgeSyncFeedback.tone === "err"
-                      ? "bg-amber-500/15 border border-amber-500/50"
-                      : "ks-subcard"
-                  }`}
-                >
-                  {edgeSyncFeedback.text}
-                </div>
-              )}
-            </div>
-          </section>
+          <SettingsTab
+            hydrated={hydrated}
+            edgeArmed={edgeArmed}
+            activeLlmProvider={activeLlmProvider}
+            edgeBaseUrl={edgeBaseUrl}
+            syncTokenInput={syncTokenInput}
+            outboxCount={outboxCount}
+            edgeBusy={edgeBusy}
+            edgeSyncFeedback={edgeSyncFeedback}
+            onChangeProvider={(prov) => {
+              setActiveLlmProvider(prov);
+              notify(`Switched LLM adapter to ${prov.toUpperCase()}`);
+            }}
+            onChangeEdgeBaseUrl={setEdgeBaseUrl}
+            onChangeSyncToken={setSyncTokenInput}
+            onSyncNow={() => void handleSyncNow()}
+            onPullFromEdge={() => void handlePullFromEdge()}
+            onResetLocalData={() => void resetLocalDemoData()}
+          />
         )}
 
         {/* Beli-Style Pairwise Rank Duel Modal */}
@@ -2374,83 +2226,21 @@ export function App() {
 
         {/* Post-Cook Rating Modal */}
         {ratingModalRecipeId && (
-          <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-3 z-50">
-            <div className="w-full max-w-md ks-card p-5 space-y-4">
-              <h3 className="ks-heading font-bold text-base">Log Meal, Partner Verdict &amp; 30d Cooldown</h3>
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold ks-muted">1. Cookbook Tier</div>
-                <div className="grid grid-cols-4 gap-1.5 text-xs">
-                  {(["S", "A", "B", "C"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setRatingTier(t)}
-                      className={`py-2 rounded-xl font-bold ${ratingTier === t ? "ks-btn-primary" : "ks-btn-outline"}`}
-                    >
-                      {t}-Tier
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold ks-muted">2. Household / Partner Verdict</div>
-                <div className="grid grid-cols-3 gap-1.5 text-xs">
-                  {(
-                    [
-                      { id: "both_loved", label: "😍 Both Loved" },
-                      { id: "partner_liked", label: "🌱 Partner Liked" },
-                      { id: "solo_only", label: "👤 Solo Prep" },
-                    ] as const
-                  ).map((pv) => (
-                    <button
-                      key={pv.id}
-                      type="button"
-                      onClick={() => setRatingPartnerVerdict(pv.id)}
-                      className={`py-2 px-1 rounded-xl font-semibold ${ratingPartnerVerdict === pv.id ? "ks-btn-primary" : "ks-btn-outline"}`}
-                    >
-                      {pv.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold ks-muted">3. Quick Next-Time Tweak</div>
-                <div className="flex flex-wrap gap-1.5 text-xs">
-                  {["Make 1.5x sauce", "Extra fresh lime", "Boost chilli heat", "Even better on Day 3"].map(
-                    (tw) => (
-                      <button
-                        key={tw}
-                        type="button"
-                        onClick={() => setRatingTweakChip((cur) => (cur === tw ? null : tw))}
-                        className={`px-2.5 py-1 rounded-full ${ratingTweakChip === tw ? "ks-btn-primary" : "ks-btn-outline"}`}
-                      >
-                        {tw}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setRatingModalRecipeId(null)}
-                  className="px-4 py-2 rounded-xl ks-btn-outline text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void submitMealLog()}
-                  className="px-4 py-2 rounded-xl ks-btn-primary text-xs font-bold"
-                >
-                  Save Log →
-                </button>
-              </div>
-            </div>
-          </div>
+          <RatingModal
+            recipeTitle={
+              recipes.find((r) => r.contract.id === ratingModalRecipeId)?.contract.title ?? "Logged Meal"
+            }
+            tier={ratingTier}
+            onTierChange={setRatingTier}
+            partnerVerdict={ratingPartnerVerdict}
+            onPartnerVerdictChange={setRatingPartnerVerdict}
+            feel={ratingFeel}
+            onFeelChange={setRatingFeel}
+            tweakChip={ratingTweakChip}
+            onTweakChipToggle={(tw) => setRatingTweakChip((cur) => (cur === tw ? null : tw))}
+            onCancel={() => setRatingModalRecipeId(null)}
+            onSubmit={() => void submitMealLog()}
+          />
         )}
 
         {toast && (

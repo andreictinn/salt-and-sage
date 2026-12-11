@@ -4,6 +4,7 @@ import { SEED_HOUSEHOLD_RECIPES } from "../../data/seedRecipes";
 import {
   extractOutboxSyncPayload,
   generateDishViaEdge,
+  pullHouseholdViaEdge,
   resolveEdgeEndpoint,
   syncHouseholdViaEdge,
 } from "./edgeClient";
@@ -31,7 +32,7 @@ describe("Edge Client & Capacitor CORS", () => {
     );
   });
 
-  it("sends X-Household-Token and prompts-as-data markdown to /api/generate", async () => {
+  it("sends X-Household-Token and provider to /api/generate without client-supplied prompts", async () => {
     const sampleContract = SEED_HOUSEHOLD_RECIPES[0]?.contract;
     expect(sampleContract).toBeDefined();
     if (!sampleContract) return;
@@ -60,8 +61,33 @@ describe("Edge Client & Capacitor CORS", () => {
     expect((init.headers as Record<string, string>)["X-Household-Token"]).toBe("secret-household-token");
     const parsedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(parsedBody.provider).toBe("anthropic");
-    expect(typeof parsedBody.systemPromptMarkdown).toBe("string");
-    expect(typeof parsedBody.householdProfileMarkdown).toBe("string");
+    expect(parsedBody.systemPromptMarkdown).toBeUndefined();
+    expect(parsedBody.householdProfileMarkdown).toBeUndefined();
+  });
+
+  it("pulls household snapshot via GET /api/sync", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          recipes: [],
+          shoppingStates: [{ ingredientKey: "garlic", status: "have_at_home" }],
+          cookLogs: [],
+          studioPrefs: null,
+          pulledAt: 12345,
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const res = await pullHouseholdViaEdge(
+      { apiBaseUrl: "https://salt-and-sage.pages.dev", syncToken: "tok", provider: "gemini" },
+      mockFetch as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(true);
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://salt-and-sage.pages.dev/api/sync");
+    expect(init.method).toBe("GET");
   });
 
   it("deduplicates offline shopping outbox mutations to latest status per ingredient", async () => {

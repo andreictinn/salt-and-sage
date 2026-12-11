@@ -86,6 +86,24 @@ export function calculateUkNutritionPerPortion(
   };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function getDaysAgo(epochMs: number | null | undefined, nowMs: number = Date.now()): number | null {
+  if (epochMs === null || epochMs === undefined || !Number.isFinite(epochMs)) return null;
+  return Math.max(0, Math.floor((nowMs - epochMs) / DAY_MS));
+}
+
+export function getCooldownStatus(
+  lastCookedAtMs: number | null | undefined,
+  nowMs: number = Date.now(),
+): { locked: boolean; daysRemaining: number; daysAgo: number | null } {
+  const daysAgo = getDaysAgo(lastCookedAtMs, nowMs);
+  if (daysAgo === null || daysAgo >= 30) {
+    return { locked: false, daysRemaining: 0, daysAgo };
+  }
+  return { locked: true, daysRemaining: 30 - daysAgo, daysAgo };
+}
+
 /**
  * Enforces strict >= 30-day cooldown before a previously cooked dish can be re-suggested.
  */
@@ -93,11 +111,6 @@ export function isLockedByThirtyDayCooldown(
   lastCookedAt: Date | null | undefined,
   now: Date = new Date(),
 ): { locked: boolean; daysRemaining: number } {
-  if (!lastCookedAt) return { locked: false, daysRemaining: 0 };
-  const elapsedMs = now.getTime() - lastCookedAt.getTime();
-  const elapsedDays = Math.floor(elapsedMs / (1000 * 60 * 60 * 24));
-  if (elapsedDays < 30) {
-    return { locked: true, daysRemaining: 30 - elapsedDays };
-  }
-  return { locked: false, daysRemaining: 0 };
+  const status = getCooldownStatus(lastCookedAt?.getTime(), now.getTime());
+  return { locked: status.locked, daysRemaining: status.daysRemaining };
 }

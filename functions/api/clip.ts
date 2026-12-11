@@ -1,16 +1,21 @@
 import recipeJsonSchema from "../../schemas/recipe.v1.json";
 import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
 import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from "../../src/db/client";
+import { CLIP_RECIPE_PROMPT_MD, HOUSEHOLD_PROFILE_MD } from "../../src/generated/prompts";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
-import { wrapUntrustedRecipeWebContent } from "../../src/lib/validators/recipeGate";
+import {
+  HOUSEHOLD_OWNED_EQUIPMENT,
+  wrapUntrustedRecipeWebContent,
+} from "../../src/lib/validators/recipeGate";
 import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 
 interface ClipRequestBody {
   url: string;
   dinersMode?: "just_me" | "both_of_us" | "partner_vegan";
   provider?: SupportedProvider;
-  systemPromptMarkdown: string;
 }
+
+const MAX_FETCH_CHARS = 250_000;
 
 function isAllowedPublicHttpsUrl(rawUrl: string): boolean {
   try {
@@ -45,75 +50,95 @@ export async function onRequestPost(context: {
   const authErr = verifyHouseholdToken(context.request, context.env);
   if (authErr) return withCors(authErr, context.request);
 
-  const body = (await context.request.json()) as ClipRequestBody;
-  if (!isAllowedPublicHttpsUrl(body.url)) {
+  try {
+    const body = (await context.request.json()) as ClipRequestBody;
+    if (!body?.url || !isAllowedPublicHttpsUrl(body.url)) {
+      return withCors(
+        Response.json(
+          { error: "Invalid URL: only public https:// recipe URLs are allowed." },
+          { status: 400 },
+        ),
+        context.request,
+      );
+    }
+
+    const provider: SupportedProvider = body.provider ?? "gemini";
+    const apiKey =
+      provider === "gemini"
+        ? context.env.GEMINI_API_KEY
+        : provider === "openai"
+          ? context.env.OPENAI_API_KEY
+          : context.env.ANTHROPIC_API_KEY;
+
+    if (!apiKey) {
+      return withCors(
+        Response.json({ error: `Missing API key for provider: ${provider}` }, { status: 503 }),
+        context.request,
+      );
+    }
+
+    const upstream = await fetch(body.url, {
+      headers: { "User-Agent": "SaltAndSageRecipeClipper/1.0" },
+    });
+    if (!upstream.ok) {
+      return withCors(
+        Response.json({ error: `Upstream recipe page returned HTTP ${upstream.status}.` }, { status: 502 }),
+        context.request,
+      );
+    }
+    const contentType = upstream.headers.get("content-type") ?? "";
+    if (contentType && !/text\/|application\/(xhtml\+xml|json|ld\+json)/i.test(contentType)) {
+      return withCors(
+        Response.json({ error: `Unsupported recipe content type: ${contentType}` }, { status: 415 }),
+        context.request,
+      );
+    }
+
+    const rawHtml = (await upstream.text()).slice(0, MAX_FETCH_CHARS);
+    const safeDelimitedPayload = wrapUntrustedRecipeWebContent(rawHtml, 8000);
+
+    let cooldownTitles: string[] = [];
+    const db = context.env.TURSO_DATABASE_URL
+      ? createTursoClient({
+          TURSO_DATABASE_URL: context.env.TURSO_DATABASE_URL,
+          ...(context.env.TURSO_AUTH_TOKEN ? { TURSO_AUTH_TOKEN: context.env.TURSO_AUTH_TOKEN } : {}),
+        })
+      : null;
+
+    if (db) {
+      const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      cooldownTitles = await getCooldownTitlesSince(db, thirtyDaysAgoMs);
+    }
+
+    const recipe = await generateValidatedRecipe({
+      config: { provider, apiKey },
+      systemInstructionMarkdown: `${CLIP_RECIPE_PROMPT_MD}\n\n---\n\n${HOUSEHOLD_PROFILE_MD}`,
+      userPayloadJson: JSON.stringify({
+        sourceUrl: body.url,
+        dinersMode: body.dinersMode ?? "both_of_us",
+        availableCofidIds: Object.keys(UK_COFID_CATALOG),
+        untrustedWebPayload: safeDelimitedPayload,
+      }),
+      recipeJsonSchema: recipeJsonSchema as Record<string, unknown>,
+      gateContext: {
+        knownCofidIds: new Set(Object.keys(UK_COFID_CATALOG)),
+        ownedEquipment: HOUSEHOLD_OWNED_EQUIPMENT,
+        cooldownTitles,
+      },
+    });
+
+    if (db) {
+      await upsertValidatedRecipe(db, recipe);
+    }
+
+    return withCors(Response.json({ recipe }), context.request);
+  } catch (err) {
     return withCors(
-      Response.json({ error: "Invalid URL: only public https:// recipe URLs are allowed." }, { status: 400 }),
+      Response.json(
+        { error: err instanceof Error ? err.message : "Failed to clip recipe." },
+        { status: 500 },
+      ),
       context.request,
     );
   }
-
-  const provider: SupportedProvider = body.provider ?? "gemini";
-  const apiKey =
-    provider === "gemini"
-      ? context.env.GEMINI_API_KEY
-      : provider === "openai"
-        ? context.env.OPENAI_API_KEY
-        : context.env.ANTHROPIC_API_KEY;
-
-  if (!apiKey) {
-    return withCors(
-      Response.json({ error: `Missing API key for provider: ${provider}` }, { status: 503 }),
-      context.request,
-    );
-  }
-
-  const upstream = await fetch(body.url, {
-    headers: { "User-Agent": "SaltAndSageRecipeClipper/1.0" },
-  });
-  const rawHtml = await upstream.text();
-  const safeDelimitedPayload = wrapUntrustedRecipeWebContent(rawHtml, 8000);
-
-  let cooldownTitles: string[] = [];
-  const db = context.env.TURSO_DATABASE_URL
-    ? createTursoClient({
-        TURSO_DATABASE_URL: context.env.TURSO_DATABASE_URL,
-        ...(context.env.TURSO_AUTH_TOKEN ? { TURSO_AUTH_TOKEN: context.env.TURSO_AUTH_TOKEN } : {}),
-      })
-    : null;
-
-  if (db) {
-    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    cooldownTitles = await getCooldownTitlesSince(db, thirtyDaysAgoMs);
-  }
-
-  const recipe = await generateValidatedRecipe({
-    config: { provider, apiKey },
-    systemInstructionMarkdown: body.systemPromptMarkdown,
-    userPayloadJson: JSON.stringify({
-      sourceUrl: body.url,
-      dinersMode: body.dinersMode ?? "both_of_us",
-      availableCofidIds: Object.keys(UK_COFID_CATALOG),
-      untrustedWebPayload: safeDelimitedPayload,
-    }),
-    recipeJsonSchema: recipeJsonSchema as Record<string, unknown>,
-    gateContext: {
-      knownCofidIds: new Set(Object.keys(UK_COFID_CATALOG)),
-      ownedEquipment: new Set([
-        "air_fryer",
-        "rice_cooker",
-        "cast_iron",
-        "slow_cooker",
-        "instant_pot",
-        "blender",
-      ]),
-      cooldownTitles,
-    },
-  });
-
-  if (db) {
-    await upsertValidatedRecipe(db, recipe);
-  }
-
-  return withCors(Response.json({ recipe }), context.request);
 }

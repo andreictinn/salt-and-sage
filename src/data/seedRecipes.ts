@@ -9,10 +9,13 @@ export interface HouseholdRecipeRecord {
   partnerVerdict: "both_loved" | "partner_liked" | "solo_only" | null;
   rankOrder: number | null;
   timesCooked: number;
-  lastCookedDaysAgo: number | null;
+  lastCookedAt: number | null;
   tweaks: string[];
   lastFeel: string | null;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SEED_BOOT_MS = Date.now();
 
 /**
  * Validated Household Seed Library (100% Poka-Yoke verified in unit tests).
@@ -171,7 +174,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     partnerVerdict: "both_loved",
     rankOrder: 2,
     timesCooked: 2,
-    lastCookedDaysAgo: 38,
+    lastCookedAt: SEED_BOOT_MS - 38 * DAY_MS,
     tweaks: ["Tearing tofu into craggy chunks makes it super crispy"],
     lastFeel: "Energised & Sharp",
   },
@@ -325,7 +328,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     partnerVerdict: "both_loved",
     rankOrder: 1,
     timesCooked: 3,
-    lastCookedDaysAgo: 44,
+    lastCookedAt: SEED_BOOT_MS - 44 * DAY_MS,
     tweaks: ["Crumbling tofu like mince gives unreal texture for both of us"],
     lastFeel: "Energised & Sharp",
   },
@@ -484,7 +487,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     partnerVerdict: null,
     rankOrder: null,
     timesCooked: 0,
-    lastCookedDaysAgo: null,
+    lastCookedAt: null,
     tweaks: [],
     lastFeel: null,
   },
@@ -616,7 +619,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     partnerVerdict: "solo_only",
     rankOrder: null,
     timesCooked: 0,
-    lastCookedDaysAgo: null,
+    lastCookedAt: null,
     tweaks: [],
     lastFeel: null,
   },
@@ -762,7 +765,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     partnerVerdict: "solo_only",
     rankOrder: 3,
     timesCooked: 4,
-    lastCookedDaysAgo: 9, // Inside 30-day cooldown!
+    lastCookedAt: SEED_BOOT_MS - 9 * DAY_MS, // Inside 30-day cooldown!
     tweaks: ["Make 1.5x sauce next time"],
     lastFeel: "Properly Filling (4h+)",
   },
@@ -895,7 +898,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     partnerVerdict: null,
     rankOrder: null,
     timesCooked: 0,
-    lastCookedDaysAgo: null,
+    lastCookedAt: null,
     tweaks: [],
     lastFeel: null,
   },
