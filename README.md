@@ -6,7 +6,7 @@
 ![Stack](https://img.shields.io/badge/PWA-Vite%20%2B%20React%2019%20%2B%20Workbox-276749)
 ![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)
 
-> **Live Installable PWA (Desktop & Android WebAPK):** **https://andreictinn.github.io/salt-and-sage/**
+> **Live Edge PWA & API (`£0/mo`):** **https://salt-and-sage.pages.dev** · **GitHub Pages Mirror:** **https://andreictinn.github.io/salt-and-sage/** · **Standalone Android App (Capacitor):** `uk.saltandsage.app`
 
 **Salt & Sage** is an offline-first, contract-driven culinary discovery, **Split-Pan** meal-prep, and UK supermarket PWA built for a mixed **omnivore + vegan** household in Manchester, UK—designed across a two-device Android workflow (**Pixel 11 Pro** in zero-signal supermarket aisles + **Android Tablet** in countertop Split-Screen Cook Mode) at **£0.00/month** operating cost.
 
@@ -108,13 +108,15 @@ Copy [`.env.example`](./.env.example) to `.dev.vars` (local Cloudflare Wrangler)
 - [ADR 003: Direct `@google/genai` SDK + Prompts as Versioned Data](./docs/adr/003-direct-genai-sdk-and-prompts-as-data.md)
 - [ADR 004: Contextual Split-Pan Dietary & Poka-Yoke Recipe Gates](./docs/adr/004-split-pan-contextual-dietary-gates.md)
 - [ADR 005: Dual Deployment — Instant GitHub Pages PWA + Cloudflare Pages Edge](./docs/adr/005-dual-github-pages-and-cloudflare-deployment.md)
+- [ADR 006: Standalone Capacitor Android Shell (`uk.saltandsage.app`)](./docs/adr/006-capacitor-android-shell.md)
 
 ---
 
 ## Roadmap
 - **Milestone M0–M1 (Complete):** Contract-first governance, Poka-Yoke dietary & token validators, Split-Pan dual-macro Kitchen Studio PWA, Two-Stage UK Supermarket List (`Have at Home` + `In Trolley`), and Chef Cook Mode.
-- **Milestone M2:** Live Android Share-Sheet URL Clipper UI + pairwise Beli Elo duel modal connected to Turso sync.
-- **Milestone M3 (`garmin-sync/`):** Scheduled Python 3.12 (`uv` + `python-garminconnect`) worker ingesting **Garmin Fenix 8** Body Battery, overnight HRV, and sleep telemetry alongside mood check-ins to adapt meal recovery targets automatically.
+- **Milestone M1.5 & Native Android (Complete):** Full Dexie `v2` offline hydration, Beli-style pairwise rank duel modal, `◀ Older / Newer ▶` stats period stepping, on-device theme/accent tuner, and standalone Capacitor Android shell (`uk.saltandsage.app`) with `ACTION_SEND` Share-Sheet clipping, Keep-Awake, and wall-clock timer notifications.
+- **Milestone M2 & Recipe Intake Polish (Complete):** Live Cloudflare Pages Functions (`https://salt-and-sage.pages.dev`) + Turso `libSQL` two-way sync + unified **`+ Add Recipe` / Lineup Slot-Swap** workflow supporting Guided AI Cravings, Raw Recipe Text / URL Clipping (OWASP LLM01 delimited), and a 100% Offline UK CoFID Manual Recipe Builder.
+- **Milestone M3 (`garmin-sync/` — Next):** Scheduled Python 3.12 (`uv` + `python-garminconnect`) worker ingesting **Garmin Fenix 8** Body Battery, overnight HRV, and sleep telemetry alongside mood check-ins to adapt meal recovery targets automatically.
 
 ## License
 Released under the [MIT License](./LICENSE).

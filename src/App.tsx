@@ -1,9 +1,14 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { AddRecipeModal } from "./components/AddRecipeModal";
 import { CookTab } from "./components/CookTab";
+import { CookbookTab } from "./components/CookbookTab";
 import { PairwiseDuelModal } from "./components/PairwiseDuelModal";
+import { PitchTab } from "./components/PitchTab";
 import { RatingModal } from "./components/RatingModal";
 import { SettingsTab } from "./components/SettingsTab";
-import type { DinersMode } from "./contracts/recipe.v1";
+import { ShopTab } from "./components/ShopTab";
+import { StatsTab } from "./components/StatsTab";
+import type { DinersMode, RecipeContractV1 } from "./contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
 import { type HouseholdRecipeRecord, SEED_HOUSEHOLD_RECIPES } from "./data/seedRecipes";
 import {
@@ -38,8 +43,8 @@ import {
   applyRankedInsertion,
   createDuelSession,
   getCurrentDuelOpponentId,
-  sortRankedRecipes,
 } from "./lib/ranking/pairwiseRank";
+import { insertOrReplaceLineupSlot } from "./lib/recipes/recipeIntake";
 import { type StatsHorizon, filterLogsByPeriod, getPeriodRangeLabel } from "./lib/stats/periodWindow";
 import {
   type CookLogEntry,
@@ -299,6 +304,10 @@ export function App() {
   const [ratingTweakChip, setRatingTweakChip] = useState<string | null>(null);
   const [ratingFeel, setRatingFeel] = useState("Energised & Sharp");
   const [duelSession, setDuelSession] = useState<PairwiseDuelSession | null>(null);
+  const [addRecipeModalState, setAddRecipeModalState] = useState<{
+    open: boolean;
+    replaceSlotIndex: number | null;
+  }>({ open: false, replaceSlotIndex: null });
   const [sharedClip, setSharedClip] = useState<SharedRecipePayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -437,6 +446,10 @@ export function App() {
       setActiveTab("pitch");
     });
     const unsubBack = subscribeNativeBackButton(() => {
+      if (addRecipeModalState.open) {
+        setAddRecipeModalState({ open: false, replaceSlotIndex: null });
+        return true;
+      }
       if (duelSession) {
         setDuelSession(null);
         return true;
@@ -459,7 +472,7 @@ export function App() {
       unsubShare();
       unsubBack();
     };
-  }, [duelSession, ratingModalRecipeId, customiserOpen, activeTab]);
+  }, [addRecipeModalState.open, duelSession, ratingModalRecipeId, customiserOpen, activeTab]);
 
   // Native Keep-Awake + Web Screen Wake Lock API for Countertop Tablet Mode
   const toggleScreenWakeLock = async () => {
@@ -632,8 +645,11 @@ export function App() {
       if (offlineSim || !edgeArmed || outboxCount <= 0) return;
       const outbox = await readOfflineOutbox();
       if (outbox.length === 0) return;
-      const { shoppingStates } = extractOutboxSyncPayload(outbox);
-      const res = await syncHouseholdViaEdge(edgeConfig, { shoppingStates });
+      const { shoppingStates, recipes: queuedRecipes } = extractOutboxSyncPayload(outbox);
+      const res = await syncHouseholdViaEdge(edgeConfig, {
+        shoppingStates,
+        ...(queuedRecipes.length > 0 ? { recipes: queuedRecipes } : {}),
+      });
       if (res.ok) {
         await clearOfflineOutbox();
         setOutboxCount(0);
@@ -654,36 +670,74 @@ export function App() {
     };
   }, [wakeLockActive, offlineSim, edgeArmed, outboxCount, edgeConfig]);
 
-  const handleClipSharedUrl = async (url: string) => {
+  const commitRecipeToHousehold = (contract: RecipeContractV1, replaceSlotIndex: number | null = null) => {
+    const record = buildHouseholdRecipeRecord(contract);
+    setRecipes((prev) => [record, ...prev.filter((r) => r.contract.id !== record.contract.id)]);
+    setLineup((prev) => insertOrReplaceLineupSlot(prev, record.contract, replaceSlotIndex));
+    return record;
+  };
+
+  const handleClipSharedUrl = async (
+    url: string,
+    dinersModeOverride?: DinersMode,
+    replaceSlotIndex: number | null = null,
+  ): Promise<string | null> => {
     setEdgeBusy("clip");
     const res = await clipRecipeViaEdge(edgeConfig, {
       url,
-      dinersMode: dinersFilter === "all" ? "both_of_us" : dinersFilter,
+      dinersMode: dinersModeOverride ?? (dinersFilter === "all" ? "both_of_us" : dinersFilter),
     });
     setEdgeBusy(null);
     if (!res.ok) {
       notify(res.message);
       if (res.mode === "sandbox") setActiveTab("settings");
-      return;
+      return res.message;
     }
-    const record = buildHouseholdRecipeRecord(res.data.recipe);
-    setRecipes((prev) => [record, ...prev.filter((r) => r.contract.id !== record.contract.id)]);
-    setLineup((prev) => [
-      {
-        recipeId: record.contract.id,
-        portions: record.contract.defaultPortions,
-        slot: record.contract.isBatchFriendly ? "batch" : "oneoff",
-      },
-      ...prev.filter((l) => l.recipeId !== record.contract.id),
-    ]);
+    const record = commitRecipeToHousehold(res.data.recipe, replaceSlotIndex);
     setSharedClip(null);
-    notify(`✂️ Clipped "${record.contract.title}" via Edge AI & Poka-Yoke verified!`);
+    setAddRecipeModalState({ open: false, replaceSlotIndex: null });
+    notify(
+      replaceSlotIndex !== null
+        ? `🔄 Replaced Slot #${replaceSlotIndex + 1} with "${record.contract.title}"!`
+        : `✂️ Clipped "${record.contract.title}" via Edge AI & Poka-Yoke verified!`,
+    );
+    return null;
   };
 
-  const handleGenerateFreshDish = async () => {
+  const handleClipRawText = async (params: {
+    rawText: string;
+    dinersMode: DinersMode;
+    replaceSlotIndex: number | null;
+  }): Promise<string | null> => {
+    setEdgeBusy("clip");
+    const res = await clipRecipeViaEdge(edgeConfig, {
+      rawText: params.rawText,
+      dinersMode: params.dinersMode,
+    });
+    setEdgeBusy(null);
+    if (!res.ok) {
+      notify(res.message);
+      return res.message;
+    }
+    const record = commitRecipeToHousehold(res.data.recipe, params.replaceSlotIndex);
+    setAddRecipeModalState({ open: false, replaceSlotIndex: null });
+    notify(
+      params.replaceSlotIndex !== null
+        ? `🔄 Replaced Slot #${params.replaceSlotIndex + 1} with "${record.contract.title}"!`
+        : `✂️ Imported "${record.contract.title}" & added to Weekly Lineup!`,
+    );
+    return null;
+  };
+
+  const handleGenerateFreshDish = async (overrides?: {
+    dinersMode?: DinersMode;
+    cravingPrompt?: string;
+    replaceSlotIndex?: number | null;
+  }): Promise<string | null> => {
     setEdgeBusy("generate");
-    const targetDiners = dinersFilter === "all" ? "both_of_us" : dinersFilter;
+    const targetDiners = overrides?.dinersMode ?? (dinersFilter === "all" ? "both_of_us" : dinersFilter);
     const promptText =
+      overrides?.cravingPrompt?.trim() ||
       cravingPromptInput.trim() ||
       (cravingFilter === "All"
         ? "Proactive Manchester high-umami weekly discovery"
@@ -695,21 +749,31 @@ export function App() {
     setEdgeBusy(null);
     if (!res.ok) {
       notify(res.message);
-      if (res.mode === "sandbox") setActiveTab("settings");
-      return;
+      if (res.mode === "sandbox" && !overrides) setActiveTab("settings");
+      return res.message;
     }
-    const record = buildHouseholdRecipeRecord(res.data.recipe);
-    setRecipes((prev) => [record, ...prev.filter((r) => r.contract.id !== record.contract.id)]);
-    setLineup((prev) => [
-      {
-        recipeId: record.contract.id,
-        portions: record.contract.defaultPortions,
-        slot: record.contract.isBatchFriendly ? "batch" : "oneoff",
-      },
-      ...prev.filter((l) => l.recipeId !== record.contract.id),
-    ]);
+    const slotIdx = overrides?.replaceSlotIndex ?? null;
+    const record = commitRecipeToHousehold(res.data.recipe, slotIdx);
     setCravingPromptInput("");
-    notify(`✨ Generated "${record.contract.title}" & added to Weekly Lineup!`);
+    setAddRecipeModalState({ open: false, replaceSlotIndex: null });
+    notify(
+      slotIdx !== null
+        ? `🔄 Replaced Slot #${slotIdx + 1} with "${record.contract.title}"!`
+        : `✨ Generated "${record.contract.title}" & added to Weekly Lineup!`,
+    );
+    return null;
+  };
+
+  const handleSaveManualRecipe = async (contract: RecipeContractV1, replaceSlotIndex: number | null) => {
+    const record = commitRecipeToHousehold(contract, replaceSlotIndex);
+    const queued = await enqueueOfflineMutation("recipe_upsert", { contract });
+    setOutboxCount((c) => Math.max(queued, c + 1));
+    setAddRecipeModalState({ open: false, replaceSlotIndex: null });
+    notify(
+      replaceSlotIndex !== null
+        ? `💾 Saved "${record.contract.title}" into Slot #${replaceSlotIndex + 1} (offline ready)!`
+        : `💾 Saved "${record.contract.title}" to Weekly Lineup (offline ready)!`,
+    );
   };
 
   const handleSyncNow = async () => {
@@ -838,8 +902,11 @@ export function App() {
       const synced = outboxCount;
       if (synced > 0 && edgeArmed) {
         const outbox = await readOfflineOutbox();
-        const { shoppingStates } = extractOutboxSyncPayload(outbox);
-        const res = await syncHouseholdViaEdge(edgeConfig, { shoppingStates });
+        const { shoppingStates, recipes: queuedRecipes } = extractOutboxSyncPayload(outbox);
+        const res = await syncHouseholdViaEdge(edgeConfig, {
+          shoppingStates,
+          ...(queuedRecipes.length > 0 ? { recipes: queuedRecipes } : {}),
+        });
         if (res.ok) {
           await clearOfflineOutbox();
           setOutboxCount(0);
@@ -1380,8 +1447,7 @@ export function App() {
               <div className="ks-muted truncate">
                 {sharedClip.url ? (
                   <span>
-                    Captured HTTPS URL: <span className="font-mono">{sharedClip.url}</span> (ready for M2{" "}
-                    <code>/api/clip</code>)
+                    Captured HTTPS URL: <span className="font-mono">{sharedClip.url}</span>
                   </span>
                 ) : (
                   <span>Shared text received (no valid https:// URL found): {sharedClip.text}</span>
@@ -1412,611 +1478,83 @@ export function App() {
 
         {/* TAB 1: KITCHEN STUDIO */}
         {activeTab === "pitch" && (
-          <section className="space-y-4">
-            {pinnedWidgets.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {pinnedWidgets.includes("streak_plants") && (
-                  <div className="ks-card p-3.5 space-y-1">
-                    <div className="text-xs font-bold">🌱 30-Plants &amp; Streak</div>
-                    <div className="text-xl font-bold">
-                      {statsSummary.plantCount}{" "}
-                      <span className="text-xs font-normal ks-muted">/ 30 unique plants</span>
-                    </div>
-                    <div className="text-xs ks-muted">
-                      🍳 {filteredLogs.length} cook{filteredLogs.length === 1 ? "" : "s"} ·{" "}
-                      {statsSummary.portions} portions ({activePeriodLabel})
-                    </div>
-                  </div>
-                )}
-                {pinnedWidgets.includes("budget_pulse") && (
-                  <div className="ks-card p-3.5 space-y-1">
-                    <div className="text-xs font-bold">💷 {activeStore.label} Till Estimate</div>
-                    <div className="text-xl font-bold font-mono">
-                      £{shoppingBasket.remainingTillGbp.toFixed(2)}
-                    </div>
-                    <div className="text-xs ks-muted">
-                      🏠 Saved £{shoppingBasket.haveAtHomeSavedGbp.toFixed(2)} from cupboard
-                    </div>
-                  </div>
-                )}
-                {pinnedWidgets.includes("comeback_gem") && (
-                  <div className="ks-card p-3.5 space-y-1">
-                    <div className="text-xs font-bold">🔁 &gt;30d Household S-Tier</div>
-                    {comebackGem ? (
-                      <>
-                        <div className="text-sm font-bold truncate">{comebackGem.title}</div>
-                        <div className="text-xs ks-muted">
-                          {comebackGem.verdict} · {comebackGem.daysAgo}d since last cook
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-sm font-bold">All S-Tier dishes fresh!</div>
-                        <div className="text-xs ks-muted">Cook &amp; rate more meals to build history</div>
-                      </>
-                    )}
-                  </div>
-                )}
-                {pinnedWidgets.includes("garmin_preview") && (
-                  <div className="ks-card p-3.5 space-y-1">
-                    <div className="text-xs font-bold">⌚ Fenix 8 + Mood (Phase 3 Ready)</div>
-                    <div className="text-xs font-semibold">Trail Run (-780 kcal) · Body Battery 64</div>
-                    <div className="text-xs ks-muted">Suggesting high-protein Split-Pan recovery bowls</div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Active Weekly Lineup */}
-            <div className="ks-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="ks-heading text-base sm:text-lg font-bold">
-                    This Week&apos;s Household Lineup ({lineup.length} Meals)
-                  </h2>
-                  <p className="text-xs ks-muted">
-                    Dual macros calculated per diner · Costs anchored to {activeStore.label}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("shop")}
-                  className="px-3.5 py-1.5 rounded-xl ks-btn-primary text-xs font-semibold"
-                >
-                  Open Two-Stage Shop →
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {lineup.map((entry, idx) => {
-                  const rec = recipes.find((r) => r.contract.id === entry.recipeId);
-                  if (!rec) return null;
-                  const calc = calculateHouseholdRecipeBreakdown(
-                    rec.contract,
-                    UK_COFID_CATALOG,
-                    entry.portions,
-                    supermarket,
-                  );
-                  return (
-                    <div
-                      key={entry.recipeId}
-                      className="ks-subcard overflow-hidden flex flex-col justify-between"
-                    >
-                      {cardDensity === "rich" && (
-                        <div
-                          className="px-3.5 py-2.5 text-white flex items-center justify-between text-xs"
-                          style={{ background: rec.bannerGradient }}
-                        >
-                          <span className="font-bold">
-                            {rec.contract.heroEmoji} {DINERS_LABELS[rec.contract.dinersMode].short}
-                          </span>
-                          <div className="flex gap-1">
-                            <button
-                              type="button"
-                              onClick={() => shuffleSlot(idx)}
-                              className="px-2 py-0.5 rounded bg-white/20 font-semibold"
-                            >
-                              🎲 Spin
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLineup((prev) => prev.filter((x) => x.recipeId !== entry.recipeId))
-                              }
-                              className="px-1.5 py-0.5 rounded bg-black/25"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
-                        <div>
-                          <div className="ks-heading font-bold text-sm leading-snug">
-                            {rec.contract.title}
-                          </div>
-                          <div className="text-xs ks-muted mt-0.5">
-                            {rec.contract.cuisine} · {rec.contract.prepTimeMins}m · ~£
-                            {calc.proRataPortionCostGbp.toFixed(2)}/portion
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5 text-xs">
-                          <div className="ks-card p-2 flex justify-between">
-                            <span className="ks-muted">
-                              {rec.contract.dinersMode === "partner_vegan"
-                                ? "🌱 Vegan Portion:"
-                                : "👤 Andrei Portion:"}
-                            </span>
-                            <span className="font-mono font-bold">
-                              {calc.primaryPerPortion.kcal} kcal · {calc.primaryPerPortion.proteinGrams}g P ·{" "}
-                              {calc.primaryPerPortion.fibreGrams}g Fib
-                            </span>
-                          </div>
-                          {calc.partnerVeganPerPortion && (
-                            <div className="ks-card p-2 flex justify-between">
-                              <span className="ks-muted">🌱 Partner Portion:</span>
-                              <span className="font-mono font-bold">
-                                {calc.partnerVeganPerPortion.kcal} kcal ·{" "}
-                                {calc.partnerVeganPerPortion.proteinGrams}g P ·{" "}
-                                {calc.partnerVeganPerPortion.fibreGrams}g Fib
-                              </span>
-                            </div>
-                          )}
-
-                          <div className="flex items-center justify-between pt-1">
-                            <div className="flex gap-1">
-                              {[2, 4, 6].map((p) => (
-                                <button
-                                  key={p}
-                                  type="button"
-                                  onClick={() =>
-                                    setLineup((prev) =>
-                                      prev.map((x) =>
-                                        x.recipeId === entry.recipeId ? { ...x, portions: p } : x,
-                                      ),
-                                    )
-                                  }
-                                  className={`px-2 py-0.5 rounded text-xs font-semibold ${entry.portions === p ? "ks-btn-primary" : "ks-btn-outline"}`}
-                                >
-                                  {p}p
-                                </button>
-                              ))}
-                            </div>
-                            <div className="flex gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveCookId(rec.contract.id);
-                                  setActiveCookStep(0);
-                                  setActiveTab("cook");
-                                }}
-                                className="px-2.5 py-1 rounded-lg ks-btn-outline font-semibold"
-                              >
-                                Cook
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRatingModalRecipeId(rec.contract.id);
-                                  setRatingPartnerVerdict(
-                                    rec.contract.dinersMode === "just_me" ? "solo_only" : "both_loved",
-                                  );
-                                }}
-                                className="px-2.5 py-1 rounded-lg ks-btn-primary font-semibold"
-                              >
-                                ✓ Cooked
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Proactive Discovery & Who's Eating Filter */}
-            <div className="ks-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="ks-heading text-base font-bold">
-                    Proactive Discovery Menu (30-Day Cooldown Guardrail Active)
-                  </h3>
-                  <p className="text-xs ks-muted">Filter by Who&apos;s Eating or Craving Vibe:</p>
-                </div>
-                <div className="flex flex-wrap gap-1 text-xs">
-                  {(["all", "both_of_us", "partner_vegan", "just_me"] as const).map((dm) => (
-                    <button
-                      key={dm}
-                      type="button"
-                      onClick={() => setDinersFilter(dm)}
-                      className={`px-2.5 py-1 rounded-full font-semibold ${dinersFilter === dm ? "ks-btn-primary" : "ks-btn-outline"}`}
-                    >
-                      {dm === "all" ? "✨ All Diners" : DINERS_LABELS[dm].pill}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex gap-1.5 overflow-x-auto whitespace-nowrap pb-1 text-xs">
-                {[
-                  "All",
-                  "Fakeaway Night",
-                  "Big Cosy Bowl",
-                  "High-Protein Blitz",
-                  "Under £1.75/Portion",
-                  "≤25m Fast",
-                ].map((vibe) => (
-                  <button
-                    key={vibe}
-                    type="button"
-                    onClick={() => setCravingFilter(vibe)}
-                    className={`px-3 py-1 rounded-full font-semibold ${cravingFilter === vibe ? "ks-btn-primary" : "ks-btn-outline"}`}
-                  >
-                    {vibe}
-                  </button>
-                ))}
-              </div>
-
-              <div className="ks-subcard p-3 flex flex-wrap items-center gap-2 text-xs">
-                <input
-                  type="text"
-                  value={cravingPromptInput}
-                  onChange={(e) => setCravingPromptInput(e.target.value)}
-                  placeholder="Optional craving (e.g. smoky aubergine pasta, 25m high-protein)"
-                  className="flex-1 min-w-48 px-3 py-1.5 rounded-xl ks-card"
-                  aria-label="Craving prompt for AI dish generation"
-                />
-                <button
-                  type="button"
-                  disabled={edgeBusy === "generate"}
-                  onClick={() => void handleGenerateFreshDish()}
-                  className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold disabled:opacity-50"
-                >
-                  {edgeBusy === "generate" ? "Generating…" : "✨ Generate Fresh Dish"}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {recipes
-                  .filter((r) => dinersFilter === "all" || r.contract.dinersMode === dinersFilter)
-                  .filter((r) => cravingFilter === "All" || r.contract.cravingTags.includes(cravingFilter))
-                  .map((rec) => {
-                    const cooldown = getCooldownStatus(rec.lastCookedAt);
-                    const inCooldown = cooldown.locked;
-                    const inLineup = lineup.some((l) => l.recipeId === rec.contract.id);
-                    const calc = calculateHouseholdRecipeBreakdown(
-                      rec.contract,
-                      UK_COFID_CATALOG,
-                      rec.contract.defaultPortions,
-                      supermarket,
-                    );
-                    return (
-                      <div
-                        key={rec.contract.id}
-                        className={`ks-subcard p-3.5 space-y-2 ${inCooldown ? "opacity-60" : ""}`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="px-2 py-0.5 rounded-full ks-badge font-semibold">
-                            {DINERS_LABELS[rec.contract.dinersMode].pill}
-                          </span>
-                          {inCooldown ? (
-                            <span className="font-semibold">🔒 {cooldown.daysRemaining}d Cooldown</span>
-                          ) : (
-                            <span className="font-mono">
-                              ~£{calc.proRataPortionCostGbp.toFixed(2)}/p ({activeStore.label})
-                            </span>
-                          )}
-                        </div>
-                        <div className="ks-heading font-bold text-sm sm:text-base">
-                          {rec.contract.heroEmoji} {rec.contract.title}
-                        </div>
-                        <div className="text-xs ks-muted">
-                          {rec.contract.cuisine} · {rec.contract.prepTimeMins}m ·{" "}
-                          {calc.primaryPerPortion.kcal} kcal / {calc.primaryPerPortion.proteinGrams}g P
-                          {calc.partnerVeganPerPortion
-                            ? ` (Partner Vegan: ${calc.partnerVeganPerPortion.proteinGrams}g P)`
-                            : ""}
-                        </div>
-                        <div className="flex items-center justify-between pt-1 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveCookId(rec.contract.id);
-                              setActiveCookStep(0);
-                              setActiveTab("cook");
-                            }}
-                            className="underline font-semibold"
-                          >
-                            View Mise en Place &amp; Steps →
-                          </button>
-                          {inCooldown ? (
-                            <span className="ks-muted italic">Cooked {cooldown.daysAgo}d ago</span>
-                          ) : inLineup ? (
-                            <span className="font-bold">✓ In Lineup</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLineup((prev) => [
-                                  ...prev,
-                                  {
-                                    recipeId: rec.contract.id,
-                                    portions: rec.contract.defaultPortions,
-                                    slot: rec.contract.isBatchFriendly ? "batch" : "oneoff",
-                                  },
-                                ]);
-                                notify(`Added "${rec.contract.title}" to weekly lineup!`);
-                              }}
-                              className="px-3 py-1 rounded-xl ks-btn-primary font-semibold"
-                            >
-                              + Add to Week
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-          </section>
+          <PitchTab
+            pinnedWidgets={pinnedWidgets}
+            statsPlantCount={statsSummary.plantCount}
+            filteredLogsCount={filteredLogs.length}
+            statsPortions={statsSummary.portions}
+            activePeriodLabel={activePeriodLabel}
+            activeStore={activeStore}
+            supermarket={supermarket}
+            remainingTillGbp={shoppingBasket.remainingTillGbp}
+            haveAtHomeSavedGbp={shoppingBasket.haveAtHomeSavedGbp}
+            comebackGem={comebackGem}
+            lineup={lineup}
+            recipes={recipes}
+            cardDensity={cardDensity}
+            dinersLabels={DINERS_LABELS}
+            dinersFilter={dinersFilter}
+            cravingFilter={cravingFilter}
+            cravingPromptInput={cravingPromptInput}
+            edgeBusy={edgeBusy}
+            onOpenShop={() => setActiveTab("shop")}
+            onOpenAddRecipe={(replaceSlotIndex) =>
+              setAddRecipeModalState({ open: true, replaceSlotIndex: replaceSlotIndex ?? null })
+            }
+            onShuffleSlot={shuffleSlot}
+            onRemoveFromLineup={(recipeId) =>
+              setLineup((prev) => prev.filter((x) => x.recipeId !== recipeId))
+            }
+            onChangeLineupPortions={(recipeId, portions) =>
+              setLineup((prev) => prev.map((x) => (x.recipeId === recipeId ? { ...x, portions } : x)))
+            }
+            onOpenCook={(recipeId) => {
+              setActiveCookId(recipeId);
+              setActiveCookStep(0);
+              setActiveTab("cook");
+            }}
+            onOpenRating={(rec) => {
+              setRatingModalRecipeId(rec.contract.id);
+              setRatingPartnerVerdict(rec.contract.dinersMode === "just_me" ? "solo_only" : "both_loved");
+            }}
+            onChangeDinersFilter={setDinersFilter}
+            onChangeCravingFilter={setCravingFilter}
+            onChangeCravingPrompt={setCravingPromptInput}
+            onGenerateFreshDish={() => void handleGenerateFreshDish()}
+            onAddToLineup={(rec) => {
+              setLineup((prev) => [
+                ...prev,
+                {
+                  recipeId: rec.contract.id,
+                  portions: rec.contract.defaultPortions,
+                  slot: rec.contract.isBatchFriendly ? "batch" : "oneoff",
+                },
+              ]);
+              notify(`Added "${rec.contract.title}" to weekly lineup!`);
+            }}
+          />
         )}
 
         {/* TAB 2: TWO-STAGE UK SUPERMARKET SHOPPING LIST */}
         {activeTab === "shop" && (
-          <section className="ks-card p-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="ks-heading text-base sm:text-lg font-bold">
-                  Manchester Supermarket List &amp; ASDA Pack Costing
-                </h2>
-                <p className="text-xs ks-muted">{activeStore.badgeNote}</p>
-              </div>
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                {(Object.keys(UK_SUPERMARKETS) as UkSupermarketId[]).map((sid) => (
-                  <button
-                    key={sid}
-                    type="button"
-                    onClick={() => setSupermarket(sid)}
-                    className={`px-3 py-1.5 rounded-xl font-semibold ${supermarket === sid ? "ks-btn-primary" : "ks-btn-outline"}`}
-                  >
-                    {UK_SUPERMARKETS[sid].label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-center ks-subcard p-3">
-              <div>
-                <div className="text-xs ks-muted">Full Packs Total</div>
-                <div className="text-base sm:text-lg font-bold font-mono">
-                  £{shoppingBasket.fullBasketGbp.toFixed(2)}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs ks-muted">🏠 Have at Home</div>
-                <div className="text-base sm:text-lg font-bold font-mono text-emerald-700">
-                  -£{shoppingBasket.haveAtHomeSavedGbp.toFixed(2)}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs font-semibold">Est. {activeStore.label} Till</div>
-                <div className="text-base sm:text-xl font-bold font-mono">
-                  £{shoppingBasket.remainingTillGbp.toFixed(2)}
-                </div>
-              </div>
-            </div>
-
-            {shoppingBasket.discounterWarnings.length > 0 && (
-              <div className="p-3 rounded-xl border border-amber-500/60 bg-amber-500/10 text-xs space-y-1">
-                <div className="font-bold">📍 {activeStore.label} Speciality Ingredient Heads-Up:</div>
-                {shoppingBasket.discounterWarnings.map((w) => (
-                  <div key={w.cofidId}>
-                    <strong>{w.ukName}:</strong> {w.discounterSwapHint}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center justify-between text-xs">
-              <span className="ks-muted">
-                Stage 1: Tap <strong>🏠 Have</strong> at home · Stage 2: Tick <strong>🛒 In Trolley</strong>{" "}
-                in store
-              </span>
-              <button
-                type="button"
-                onClick={() => setHideInTrolley((v) => !v)}
-                className="px-2.5 py-1 rounded-lg ks-btn-outline font-semibold"
-              >
-                {hideInTrolley ? "Show In-Trolley" : "Hide In-Trolley"}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {shoppingBasket.storeItems
-                .filter((item) => !hideInTrolley || item.status !== "in_trolley")
-                .map((item) => {
-                  const inTrolley = item.status === "in_trolley";
-                  return (
-                    <div
-                      key={item.cofidId}
-                      className={`ks-subcard p-3 flex items-center justify-between gap-2 ${inTrolley ? "opacity-55" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateItemShopStatus(item.cofidId, inTrolley ? "need" : "in_trolley")
-                        }
-                        className="flex items-center gap-3 text-left min-w-0 flex-1"
-                      >
-                        <span
-                          className={`w-6 h-6 rounded-lg border flex items-center justify-center text-xs font-bold shrink-0 ${inTrolley ? "ks-btn-primary" : "ks-card"}`}
-                        >
-                          {inTrolley ? "✓" : ""}
-                        </span>
-                        <div className="min-w-0">
-                          <div
-                            className={`text-sm font-semibold truncate ${inTrolley ? "line-through" : ""}`}
-                          >
-                            {item.ukName}
-                          </div>
-                          <div className="text-xs ks-muted truncate">
-                            {item.aisle} · {item.gramsNeeded}g ({item.packsNeeded}× pack) ·{" "}
-                            {item.recipes.join(" + ")}
-                          </div>
-                        </div>
-                      </button>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-xs font-mono font-bold px-2 py-1 rounded ks-card">
-                          £{item.linePriceGbp.toFixed(2)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void updateItemShopStatus(item.cofidId, "have_at_home")}
-                          className="px-2.5 py-1 rounded-lg ks-btn-outline text-xs font-semibold"
-                        >
-                          🏠 Have
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-
-            <div className="pt-3 border-t border-[var(--ks-border)] space-y-2.5">
-              <div className="text-xs font-bold">
-                🧺 Household &amp; Custom Shop Extras (Persisted Offline in Dexie)
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void addCustomShopExtra();
-                }}
-                className="flex flex-wrap gap-1.5 text-xs"
-              >
-                <input
-                  type="text"
-                  value={newExtraName}
-                  onChange={(e) => setNewExtraName(e.target.value)}
-                  placeholder="Add extra (e.g. Sourdough, Bin bags, Coffee beans)"
-                  className="flex-1 min-w-44 px-3 py-1.5 rounded-xl ks-subcard"
-                  aria-label="Custom shop extra name"
-                />
-                <select
-                  value={newExtraAisle}
-                  onChange={(e) => setNewExtraAisle(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-xl ks-subcard"
-                  aria-label="Custom shop extra aisle"
-                >
-                  <option value="Household & Extras">Household &amp; Extras</option>
-                  <option value="Chilled & Dairy-Free">Chilled &amp; Dairy-Free</option>
-                  <option value="Bakery">Bakery</option>
-                  <option value="Fresh Produce">Fresh Produce</option>
-                  <option value="Cupboard & Tins">Cupboard &amp; Tins</option>
-                </select>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.05"
-                  value={newExtraPrice}
-                  onChange={(e) => setNewExtraPrice(e.target.value)}
-                  className="w-20 px-2.5 py-1.5 rounded-xl ks-subcard font-mono"
-                  aria-label="Estimated ASDA price in pounds"
-                />
-                <button type="submit" className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold">
-                  + Add Extra
-                </button>
-              </form>
-
-              {shoppingBasket.scaledExtras.length > 0 && (
-                <div className="space-y-1.5">
-                  {shoppingBasket.scaledExtras
-                    .filter((ex) => !hideInTrolley || ex.status !== "in_trolley")
-                    .map((ex) => {
-                      const inTrolley = ex.status === "in_trolley";
-                      const have = ex.status === "have_at_home";
-                      return (
-                        <div
-                          key={ex.id}
-                          className={`ks-subcard p-2.5 flex items-center justify-between gap-2 text-xs ${inTrolley || have ? "opacity-55" : ""}`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void updateCustomExtraStatus(ex.id, inTrolley ? "need" : "in_trolley")
-                            }
-                            className="flex items-center gap-2.5 text-left min-w-0 flex-1"
-                          >
-                            <span
-                              className={`w-5 h-5 rounded-md border flex items-center justify-center font-bold shrink-0 ${inTrolley ? "ks-btn-primary" : "ks-card"}`}
-                            >
-                              {inTrolley ? "✓" : ""}
-                            </span>
-                            <div className="min-w-0">
-                              <div className={`font-semibold truncate ${inTrolley ? "line-through" : ""}`}>
-                                {ex.name}
-                              </div>
-                              <div className="ks-muted truncate">
-                                {ex.aisle} · Custom Extra{have ? " · 🏠 Have at Home" : ""}
-                              </div>
-                            </div>
-                          </button>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="font-mono font-bold px-2 py-0.5 rounded ks-card">
-                              £{ex.scaledPriceGbp.toFixed(2)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void updateCustomExtraStatus(ex.id, have ? "need" : "have_at_home")
-                              }
-                              className="px-2 py-1 rounded-lg ks-btn-outline font-semibold"
-                            >
-                              {have ? "Need ↑" : "🏠 Have"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeCustomExtra(ex.id)}
-                              className="px-2 py-1 rounded-lg ks-btn-outline"
-                              aria-label={`Remove ${ex.name}`}
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-[var(--ks-border)] space-y-2">
-              <div className="text-xs font-bold">
-                🏠 Already Have at Home ({shoppingBasket.haveAtHomeItems.length} items · Deducted -£
-                {shoppingBasket.haveAtHomeSavedGbp.toFixed(2)})
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {shoppingBasket.haveAtHomeItems.map((h) => (
-                  <div key={h.cofidId} className="ks-subcard p-2 text-xs flex items-center justify-between">
-                    <span className="truncate">
-                      🏠 {h.ukName} (-£{h.linePriceGbp.toFixed(2)})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void updateItemShopStatus(h.cofidId, "need")}
-                      className="px-2 py-0.5 rounded ks-btn-outline shrink-0"
-                    >
-                      Need to Buy ↑
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </section>
+          <ShopTab
+            supermarket={supermarket}
+            activeStore={activeStore}
+            shoppingBasket={shoppingBasket}
+            hideInTrolley={hideInTrolley}
+            newExtraName={newExtraName}
+            newExtraPrice={newExtraPrice}
+            newExtraAisle={newExtraAisle}
+            onSelectSupermarket={setSupermarket}
+            onToggleHideInTrolley={() => setHideInTrolley((v) => !v)}
+            onUpdateItemStatus={(cofidId, nextStatus) => void updateItemShopStatus(cofidId, nextStatus)}
+            onChangeExtraName={setNewExtraName}
+            onChangeExtraPrice={setNewExtraPrice}
+            onChangeExtraAisle={setNewExtraAisle}
+            onAddCustomExtra={() => void addCustomShopExtra()}
+            onUpdateCustomExtraStatus={(id, nextStatus) => void updateCustomExtraStatus(id, nextStatus)}
+            onRemoveCustomExtra={removeCustomExtra}
+          />
         )}
 
         {/* TAB 3: CHEF COOK MODE (SPLIT-SCREEN + MISE EN PLACE + PARTNER SPLIT) */}
@@ -2061,182 +1599,29 @@ export function App() {
 
         {/* TAB 4: RANKED HOUSEHOLD COOKBOOK */}
         {activeTab === "cookbook" && (
-          <section className="ks-card p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="ks-heading text-base sm:text-lg font-bold">
-                  Beli-Style Ranked Household Cookbook
-                </h2>
-                <p className="text-xs ks-muted">
-                  Tracks both household S-Tier hits (`😍 Both Loved`) and solo work-prep staples — tap{" "}
-                  <strong>⚔️ Re-Rank</strong> to run a quick pairwise duel.
-                </p>
-              </div>
-            </div>
-            <div className="space-y-2">
-              {sortRankedRecipes(recipes).map((r, i) => (
-                <div
-                  key={r.contract.id}
-                  className="ks-subcard p-3.5 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="font-bold text-sm">
-                      #{i + 1} ({r.tier}-Tier) · {r.contract.heroEmoji} {r.contract.title}
-                    </div>
-                    <div className="text-xs ks-muted">
-                      {r.partnerVerdict === "both_loved"
-                        ? "😍 Household Favourite (Both Loved)"
-                        : r.partnerVerdict === "partner_liked"
-                          ? "🌱 Partner Approved"
-                          : "👤 Andrei Solo Prep"}{" "}
-                      · Cooked {r.timesCooked}×{r.tweaks.length > 0 ? ` · Notes: ${r.tweaks.join(", ")}` : ""}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {r.tier && r.tier !== "BLACKLIST" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          startPairwiseDuelForRecipe(r.contract.id, r.tier as RankableTier, recipes)
-                        }
-                        className="text-xs px-2.5 py-1 rounded-lg ks-btn-outline font-semibold"
-                      >
-                        ⚔️ Re-Rank
-                      </button>
-                    )}
-                    <span className="text-xs px-2.5 py-1 rounded-lg ks-card font-semibold">
-                      {getCooldownStatus(r.lastCookedAt).locked
-                        ? `🔒 ${getCooldownStatus(r.lastCookedAt).daysRemaining}d cooldown`
-                        : "✅ Eligible Repeat"}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
+          <CookbookTab
+            recipes={recipes}
+            onStartPairwiseDuel={(recipeId, tier) => startPairwiseDuelForRecipe(recipeId, tier, recipes)}
+            onOpenAddRecipe={() => setAddRecipeModalState({ open: true, replaceSlotIndex: null })}
+          />
         )}
 
         {/* TAB 5: MULTI-HORIZON STATS & £ SPEND */}
         {activeTab === "stats" && (
-          <section className="space-y-4">
-            <div className="ks-card p-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                {(
-                  [
-                    { id: "day", label: "📅 Day" },
-                    { id: "week", label: "📆 Week" },
-                    { id: "month", label: "🗓️ Month" },
-                    { id: "totals", label: "🏆 All-Time Totals" },
-                  ] as const
-                ).map((h) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    onClick={() => {
-                      setStatsHorizon(h.id);
-                      setStatsPeriodOffset(0);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl font-bold ${statsHorizon === h.id ? "ks-btn-primary" : "ks-btn-outline"}`}
-                  >
-                    {h.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* ◀ Older / Newer ▶ Period Stepper */}
-              <div className="flex items-center gap-1.5 text-xs">
-                <button
-                  type="button"
-                  disabled={statsHorizon === "totals"}
-                  onClick={() => setStatsPeriodOffset((o) => o + 1)}
-                  className="px-2.5 py-1.5 rounded-xl ks-btn-outline font-bold disabled:opacity-40"
-                >
-                  ◀ Older
-                </button>
-                <span className="px-3 py-1.5 rounded-xl ks-subcard font-semibold min-w-36 text-center">
-                  {activePeriodLabel}
-                </span>
-                <button
-                  type="button"
-                  disabled={statsHorizon === "totals" || statsPeriodOffset === 0}
-                  onClick={() => setStatsPeriodOffset((o) => Math.max(0, o - 1))}
-                  className="px-2.5 py-1.5 rounded-xl ks-btn-outline font-bold disabled:opacity-40"
-                >
-                  Newer ▶
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-              <div className="ks-card p-3.5">
-                <div className="text-xs ks-muted">Portions Prepped</div>
-                <div className="text-2xl font-bold mt-1">{statsSummary.portions}</div>
-              </div>
-              <div className="ks-card p-3.5">
-                <div className="text-xs ks-muted">Est. Grocery Spend</div>
-                <div className="text-2xl font-bold font-mono mt-1">£{statsSummary.spendGbp.toFixed(2)}</div>
-                <div className="text-xs ks-muted">Avg £{statsSummary.avgPortionGbp.toFixed(2)}/portion</div>
-              </div>
-              <div className="ks-card p-3.5">
-                <div className="text-xs ks-muted">Saved vs Takeaway</div>
-                <div className="text-2xl font-bold font-mono text-emerald-700 mt-1">
-                  £{statsSummary.savedVsTakeawayGbp.toFixed(2)}
-                </div>
-              </div>
-              <div className="ks-card p-3.5">
-                <div className="text-xs ks-muted">Avg Protein &amp; Salt</div>
-                <div className="text-2xl font-bold mt-1">
-                  {statsSummary.avgProtein}g{" "}
-                  <span className="text-xs font-normal ks-muted">/ {statsSummary.avgSalt}g salt</span>
-                </div>
-              </div>
-              <div className="ks-card p-3.5">
-                <div className="text-xs ks-muted">Unique Plants</div>
-                <div className="text-2xl font-bold mt-1">{statsSummary.plantCount} / 30</div>
-              </div>
-            </div>
-
-            {/* Period Cook Log Breakdown */}
-            <div className="ks-card p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold uppercase tracking-wider">
-                  Cooked Meals in {activePeriodLabel} ({filteredLogs.length})
-                </span>
-                <span className="ks-muted">Deterministic UK CoFID Macros + ASDA/Store Spend</span>
-              </div>
-              {filteredLogs.length === 0 ? (
-                <div className="ks-subcard p-4 text-xs ks-muted text-center">
-                  No cooked meals logged in <strong>{activePeriodLabel}</strong>. Step ◀ Older or Newer ▶ to
-                  inspect other periods.
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {filteredLogs.map((log) => {
-                    const rec = recipes.find((r) => r.contract.id === log.recipeId);
-                    return (
-                      <div
-                        key={log.id}
-                        className="ks-subcard p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <div className="font-bold">
-                            {rec?.contract.heroEmoji ?? "🍲"} {rec?.contract.title ?? log.recipeId}
-                          </div>
-                          <div className="ks-muted">
-                            {log.dateLabel} · {log.portions} portions ·{" "}
-                            {UK_SUPERMARKETS[log.supermarket].label} · {log.feel}
-                          </div>
-                        </div>
-                        <span className="font-mono font-bold px-2.5 py-1 rounded-lg ks-card">
-                          £{(log.portionGbp * log.portions).toFixed(2)} (£{log.portionGbp.toFixed(2)}/p)
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
+          <StatsTab
+            statsHorizon={statsHorizon}
+            statsPeriodOffset={statsPeriodOffset}
+            activePeriodLabel={activePeriodLabel}
+            statsSummary={statsSummary}
+            filteredLogs={filteredLogs}
+            recipes={recipes}
+            onChangeHorizon={(horizon) => {
+              setStatsHorizon(horizon);
+              setStatsPeriodOffset(0);
+            }}
+            onStepOlder={() => setStatsPeriodOffset((o) => o + 1)}
+            onStepNewer={() => setStatsPeriodOffset((o) => Math.max(0, o - 1))}
+          />
         )}
 
         {/* TAB 6: HOUSEHOLD RULES, SANDBOX AUTH & PLUGGABLE AI */}
@@ -2259,6 +1644,36 @@ export function App() {
             onSyncNow={() => void handleSyncNow()}
             onPullFromEdge={() => void handlePullFromEdge()}
             onResetLocalData={() => void resetLocalDemoData()}
+          />
+        )}
+
+        {/* Unified Add / Replace Recipe Modal */}
+        {addRecipeModalState.open && (
+          <AddRecipeModal
+            replaceSlotIndex={addRecipeModalState.replaceSlotIndex}
+            replacingTitle={
+              addRecipeModalState.replaceSlotIndex !== null
+                ? (recipes.find(
+                    (r) => r.contract.id === lineup[addRecipeModalState.replaceSlotIndex ?? -1]?.recipeId,
+                  )?.contract.title ?? null)
+                : null
+            }
+            defaultDinersMode={dinersFilter === "all" ? "both_of_us" : dinersFilter}
+            supermarket={supermarket}
+            activeStore={activeStore}
+            edgeArmed={edgeArmed}
+            isOffline={isOfflineNow()}
+            edgeBusy={edgeBusy}
+            cooldownTitles={recipes
+              .filter((r) => getCooldownStatus(r.lastCookedAt).locked)
+              .map((r) => r.contract.title)}
+            onClose={() => setAddRecipeModalState({ open: false, replaceSlotIndex: null })}
+            onGenerateWithAi={(params) => handleGenerateFreshDish(params)}
+            onClipUrl={(params) =>
+              handleClipSharedUrl(params.url, params.dinersMode, params.replaceSlotIndex)
+            }
+            onClipRawText={handleClipRawText}
+            onSaveManualRecipe={handleSaveManualRecipe}
           />
         )}
 

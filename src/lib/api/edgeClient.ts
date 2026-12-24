@@ -113,7 +113,7 @@ async function requestEdgeJson<T>(
 
 export async function clipRecipeViaEdge(
   config: EdgeConnectionConfig,
-  params: { url: string; dinersMode: DinersMode },
+  params: { url?: string; rawText?: string; dinersMode: DinersMode },
   fetchImpl?: typeof fetch,
 ): Promise<EdgeResult<{ recipe: RecipeContractV1 }>> {
   return requestEdgeJson<{ recipe: RecipeContractV1 }>(
@@ -121,7 +121,8 @@ export async function clipRecipeViaEdge(
     "POST",
     "/api/clip",
     {
-      url: params.url,
+      ...(params.url ? { url: params.url } : {}),
+      ...(params.rawText ? { rawText: params.rawText } : {}),
       dinersMode: params.dinersMode,
       provider: mapProviderToEdge(config.provider),
     },
@@ -195,17 +196,29 @@ export async function syncHouseholdViaEdge(
 
 export function extractOutboxSyncPayload(mutations: readonly OutboxMutation[]): {
   shoppingStates: Array<{ ingredientKey: string; status: ShopItemStatus }>;
+  recipes: RecipeContractV1[];
 } {
   const latestByIngredient = new Map<string, ShopItemStatus>();
+  const latestRecipeById = new Map<string, RecipeContractV1>();
   for (const m of mutations) {
-    if (m.entity !== "shopping_status") continue;
-    try {
-      const parsed = JSON.parse(m.payloadJson) as { cofidId?: string; nextStatus?: ShopItemStatus };
-      if (parsed.cofidId && parsed.nextStatus) {
-        latestByIngredient.set(parsed.cofidId, parsed.nextStatus);
+    if (m.entity === "shopping_status") {
+      try {
+        const parsed = JSON.parse(m.payloadJson) as { cofidId?: string; nextStatus?: ShopItemStatus };
+        if (parsed.cofidId && parsed.nextStatus) {
+          latestByIngredient.set(parsed.cofidId, parsed.nextStatus);
+        }
+      } catch {
+        // Ignore malformed outbox row
       }
-    } catch {
-      // Ignore malformed outbox row
+    } else if (m.entity === "recipe_upsert") {
+      try {
+        const parsed = JSON.parse(m.payloadJson) as { contract?: RecipeContractV1 };
+        if (parsed.contract?.id) {
+          latestRecipeById.set(parsed.contract.id, parsed.contract);
+        }
+      } catch {
+        // Ignore malformed outbox row
+      }
     }
   }
   return {
@@ -213,5 +226,6 @@ export function extractOutboxSyncPayload(mutations: readonly OutboxMutation[]): 
       ingredientKey,
       status,
     })),
+    recipes: Array.from(latestRecipeById.values()),
   };
 }

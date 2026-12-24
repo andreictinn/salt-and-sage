@@ -10,7 +10,8 @@ import {
 import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 
 interface ClipRequestBody {
-  url: string;
+  url?: string;
+  rawText?: string;
   dinersMode?: "just_me" | "both_of_us" | "partner_vegan";
   provider?: SupportedProvider;
 }
@@ -52,7 +53,20 @@ export async function onRequestPost(context: {
 
   try {
     const body = (await context.request.json()) as ClipRequestBody;
-    if (!body?.url || !isAllowedPublicHttpsUrl(body.url)) {
+    const trimmedUrl = body?.url?.trim() ?? "";
+    const trimmedRawText = body?.rawText?.trim() ?? "";
+
+    if (!trimmedUrl && !trimmedRawText) {
+      return withCors(
+        Response.json(
+          { error: "Provide either a public https:// recipe URL or pasted recipe text." },
+          { status: 400 },
+        ),
+        context.request,
+      );
+    }
+
+    if (trimmedUrl && !isAllowedPublicHttpsUrl(trimmedUrl)) {
       return withCors(
         Response.json(
           { error: "Invalid URL: only public https:// recipe URLs are allowed." },
@@ -77,25 +91,30 @@ export async function onRequestPost(context: {
       );
     }
 
-    const upstream = await fetch(body.url, {
-      headers: { "User-Agent": "SaltAndSageRecipeClipper/1.0" },
-    });
-    if (!upstream.ok) {
-      return withCors(
-        Response.json({ error: `Upstream recipe page returned HTTP ${upstream.status}.` }, { status: 502 }),
-        context.request,
-      );
-    }
-    const contentType = upstream.headers.get("content-type") ?? "";
-    if (contentType && !/text\/|application\/(xhtml\+xml|json|ld\+json)/i.test(contentType)) {
-      return withCors(
-        Response.json({ error: `Unsupported recipe content type: ${contentType}` }, { status: 415 }),
-        context.request,
-      );
-    }
+    let safeDelimitedPayload: string;
+    if (trimmedUrl) {
+      const upstream = await fetch(trimmedUrl, {
+        headers: { "User-Agent": "SaltAndSageRecipeClipper/1.0" },
+      });
+      if (!upstream.ok) {
+        return withCors(
+          Response.json({ error: `Upstream recipe page returned HTTP ${upstream.status}.` }, { status: 502 }),
+          context.request,
+        );
+      }
+      const contentType = upstream.headers.get("content-type") ?? "";
+      if (contentType && !/text\/|application\/(xhtml\+xml|json|ld\+json)/i.test(contentType)) {
+        return withCors(
+          Response.json({ error: `Unsupported recipe content type: ${contentType}` }, { status: 415 }),
+          context.request,
+        );
+      }
 
-    const rawHtml = (await upstream.text()).slice(0, MAX_FETCH_CHARS);
-    const safeDelimitedPayload = wrapUntrustedRecipeWebContent(rawHtml, 8000);
+      const rawHtml = (await upstream.text()).slice(0, MAX_FETCH_CHARS);
+      safeDelimitedPayload = wrapUntrustedRecipeWebContent(rawHtml, 8000);
+    } else {
+      safeDelimitedPayload = wrapUntrustedRecipeWebContent(trimmedRawText, 8000);
+    }
 
     let cooldownTitles: string[] = [];
     const db = context.env.TURSO_DATABASE_URL
@@ -114,7 +133,7 @@ export async function onRequestPost(context: {
       config: { provider, apiKey },
       systemInstructionMarkdown: `${CLIP_RECIPE_PROMPT_MD}\n\n---\n\n${HOUSEHOLD_PROFILE_MD}`,
       userPayloadJson: JSON.stringify({
-        sourceUrl: body.url,
+        ...(trimmedUrl ? { sourceUrl: trimmedUrl } : {}),
         dinersMode: body.dinersMode ?? "both_of_us",
         availableCofidIds: Object.keys(UK_COFID_CATALOG),
         untrustedWebPayload: safeDelimitedPayload,
