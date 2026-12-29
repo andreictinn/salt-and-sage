@@ -13,6 +13,19 @@ export interface EdgeConnectionConfig {
 
 export type EdgeResult<T> = { ok: true; data: T } | { ok: false; mode: "sandbox" | "error"; message: string };
 
+export type SyncRecipe = Pick<
+  HouseholdRecipeRecord,
+  | "contract"
+  | "saved"
+  | "tier"
+  | "partnerVerdict"
+  | "rankOrder"
+  | "timesCooked"
+  | "lastCookedAt"
+  | "tweaks"
+  | "lastFeel"
+>;
+
 const BANNER_GRADIENTS: Record<DinersMode, string> = {
   both_of_us: "linear-gradient(135deg, #276749 0%, #c85a32 100%)",
   partner_vegan: "linear-gradient(135deg, #1d5038 0%, #4f772d 100%)",
@@ -202,21 +215,7 @@ export async function pullHouseholdViaEdge(
 export async function syncHouseholdViaEdge(
   config: EdgeConnectionConfig,
   params: {
-    recipes?: Array<
-      | RecipeContractV1
-      | Pick<
-          HouseholdRecipeRecord,
-          | "contract"
-          | "saved"
-          | "tier"
-          | "partnerVerdict"
-          | "rankOrder"
-          | "timesCooked"
-          | "lastCookedAt"
-          | "tweaks"
-          | "lastFeel"
-        >
-    >;
+    recipes?: Array<RecipeContractV1 | SyncRecipe>;
     shoppingStates?: Array<{ ingredientKey: string; status: ShopItemStatus }>;
     cookLogs?: CookLogEntry[];
     studioPrefs?: StudioPrefs;
@@ -233,38 +232,75 @@ export async function syncHouseholdViaEdge(
   );
 }
 
-export function extractOutboxSyncPayload(mutations: readonly OutboxMutation[]): {
+/** The parts of a saved recipe that the server stores alongside its contract. */
+export function toSyncRecipe(rec: HouseholdRecipeRecord): SyncRecipe {
+  return {
+    contract: rec.contract,
+    saved: rec.saved,
+    tier: rec.tier,
+    partnerVerdict: rec.partnerVerdict,
+    rankOrder: rec.rankOrder,
+    timesCooked: rec.timesCooked,
+    lastCookedAt: rec.lastCookedAt,
+    tweaks: rec.tweaks,
+    lastFeel: rec.lastFeel,
+  };
+}
+
+function parseJson<T>(json: string): Partial<T> | null {
+  try {
+    return JSON.parse(json) as Partial<T> | null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Turns queued changes into one sync request. `sentIds` lists only the entries the request really
+ * covers: those are the only ones that may be removed afterwards.
+ */
+export function extractOutboxSyncPayload(
+  mutations: readonly OutboxMutation[],
+  householdRecipes: readonly HouseholdRecipeRecord[] = [],
+): {
   shoppingStates: Array<{ ingredientKey: string; status: ShopItemStatus }>;
-  recipes: RecipeContractV1[];
+  recipes: Array<RecipeContractV1 | SyncRecipe>;
+  cookLogs: CookLogEntry[];
+  sentIds: string[];
 } {
+  const current = new Map(householdRecipes.map((r) => [r.contract.id, r]));
   const latestByIngredient = new Map<string, ShopItemStatus>();
-  const latestRecipeById = new Map<string, RecipeContractV1>();
+  const recipesById = new Map<string, RecipeContractV1 | SyncRecipe>();
+  const logsById = new Map<string, CookLogEntry>();
+  const sentIds: string[] = [];
+
   for (const m of mutations) {
     if (m.entity === "shopping_status") {
-      try {
-        const parsed = JSON.parse(m.payloadJson) as { cofidId?: string; nextStatus?: ShopItemStatus };
-        if (parsed.cofidId && parsed.nextStatus) {
-          latestByIngredient.set(parsed.cofidId, parsed.nextStatus);
-        }
-      } catch {
-        // Ignore malformed outbox row
-      }
+      const parsed = parseJson<{ cofidId: string; nextStatus: ShopItemStatus }>(m.payloadJson);
+      if (!parsed?.cofidId || !parsed.nextStatus) continue;
+      latestByIngredient.set(parsed.cofidId, parsed.nextStatus);
+      sentIds.push(m.id);
     } else if (m.entity === "recipe_upsert") {
-      try {
-        const parsed = JSON.parse(m.payloadJson) as { contract?: RecipeContractV1 };
-        if (parsed.contract?.id) {
-          latestRecipeById.set(parsed.contract.id, parsed.contract);
-        }
-      } catch {
-        // Ignore malformed outbox row
-      }
+      const contract = parseJson<{ contract: RecipeContractV1 }>(m.payloadJson)?.contract;
+      if (!contract?.id) continue;
+      const record = current.get(contract.id);
+      recipesById.set(contract.id, record ? toSyncRecipe(record) : contract);
+      sentIds.push(m.id);
+    } else if (m.entity === "cook_log") {
+      const log = parseJson<CookLogEntry>(m.payloadJson);
+      const record = log?.recipeId ? current.get(log.recipeId) : undefined;
+      // The server only accepts a meal whose recipe it knows, so the two always travel together.
+      if (!log?.id || !record) continue;
+      logsById.set(log.id, log as CookLogEntry);
+      recipesById.set(record.contract.id, toSyncRecipe(record));
+      sentIds.push(m.id);
     }
   }
+
   return {
-    shoppingStates: Array.from(latestByIngredient.entries()).map(([ingredientKey, status]) => ({
-      ingredientKey,
-      status,
-    })),
-    recipes: Array.from(latestRecipeById.values()),
+    shoppingStates: Array.from(latestByIngredient, ([ingredientKey, status]) => ({ ingredientKey, status })),
+    recipes: Array.from(recipesById.values()),
+    cookLogs: Array.from(logsById.values()),
+    sentIds,
   };
 }

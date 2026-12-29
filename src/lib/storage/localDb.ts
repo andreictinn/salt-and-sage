@@ -294,6 +294,16 @@ export async function enqueueOfflineMutation(
   }
 }
 
+/** Removes only the given entries, so changes queued while a sync was running are kept. Returns what's left. */
+export async function removeFromOutbox(ids: readonly string[]): Promise<number> {
+  try {
+    await offlineDb.outbox.bulkDelete([...ids]);
+  } catch {
+    // They stay queued and are sent again next time, which is safe: every sync write is an upsert
+  }
+  return getOutboxCount();
+}
+
 export async function clearOfflineOutbox(): Promise<void> {
   try {
     await offlineDb.outbox.clear();

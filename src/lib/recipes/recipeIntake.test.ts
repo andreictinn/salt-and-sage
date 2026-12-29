@@ -200,6 +200,6 @@ describe("recipeIntake — Lineup Slot Replacement & URL/Text Helpers", () => {
     ];
     const extracted = extractOutboxSyncPayload(outbox);
     expect(extracted.recipes).toHaveLength(1);
-    expect(extracted.recipes[0]?.id).toBe("r_queued_1");
+    expect(extracted.recipes[0]).toMatchObject({ id: "r_queued_1" });
   });
 });

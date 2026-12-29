@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { AddRecipeModal } from "./components/AddRecipeModal";
 import { CookTab } from "./components/CookTab";
 import { CookbookTab } from "./components/CookbookTab";
@@ -22,6 +22,7 @@ import {
   isUsableEdgeUrl,
   pullHouseholdViaEdge,
   syncHouseholdViaEdge,
+  toSyncRecipe,
 } from "./lib/api/edgeClient";
 import {
   UK_SUPERMARKETS,
@@ -64,6 +65,7 @@ import {
   loadPersistedHouseholdState,
   mergeSeedRecipes,
   readOfflineOutbox,
+  removeFromOutbox,
   saveLastGoodCopy,
   savePersistedHouseholdState,
 } from "./lib/storage/localDb";
@@ -249,6 +251,7 @@ export function App() {
   const [cravingFilter, setCravingFilter] = useState<string>("All");
   const [offlineSim, setOfflineSim] = useState(false);
   const [outboxCount, setOutboxCount] = useState(0);
+  const outboxFlushRunning = useRef(false);
   const [edgeBaseUrl, setEdgeBaseUrl] = useState(() => loadEdgePrefs().apiBaseUrl);
   const [syncTokenInput, setSyncTokenInput] = useState(() => loadEdgePrefs().syncToken);
   const [activeLlmProvider, setActiveLlmProvider] = useState<EdgeLlmProvider>(() => loadEdgePrefs().provider);
@@ -684,24 +687,36 @@ export function App() {
 
   const edgeArmed = isEdgeArmed(edgeConfig);
 
+  /** Sends queued changes and removes only those the server accepted. Null means there was nothing to send. */
+  const sendOutbox = async (): Promise<{ sent: number; left: number; error?: string } | null> => {
+    if (outboxFlushRunning.current) return null;
+    outboxFlushRunning.current = true;
+    try {
+      const outbox = await readOfflineOutbox();
+      const { sentIds, ...payload } = extractOutboxSyncPayload(outbox, recipes);
+      if (sentIds.length === 0) return null;
+      const res = await syncHouseholdViaEdge(edgeConfig, payload);
+      if (!res.ok) return { sent: 0, left: outbox.length, error: res.message };
+      const left = await removeFromOutbox(sentIds);
+      setOutboxCount(left);
+      return { sent: sentIds.length, left };
+    } finally {
+      outboxFlushRunning.current = false;
+    }
+  };
+  const sendOutboxRef = useRef(sendOutbox);
+  sendOutboxRef.current = sendOutbox;
+
   // Re-acquire Wake Lock and auto-flush offline outbox on app resume or 5G reconnect
   useEffect(() => {
     const flushOutboxIfReady = async () => {
       if (wakeLockActive) {
         await setNativeKeepAwake(true);
       }
-      if (offlineSim || !edgeArmed || outboxCount <= 0) return;
-      const outbox = await readOfflineOutbox();
-      if (outbox.length === 0) return;
-      const { shoppingStates, recipes: queuedRecipes } = extractOutboxSyncPayload(outbox);
-      const res = await syncHouseholdViaEdge(edgeConfig, {
-        shoppingStates,
-        ...(queuedRecipes.length > 0 ? { recipes: queuedRecipes } : {}),
-      });
-      if (res.ok) {
-        await clearOfflineOutbox();
-        setOutboxCount(0);
-        setToast(`☁️ Auto-synced ${outbox.length} offline changes to Turso!`);
+      if (!hydrated || offlineSim || !edgeArmed || outboxCount <= 0) return;
+      const result = await sendOutboxRef.current();
+      if (result && result.sent > 0) {
+        setToast(`☁️ Auto-synced ${result.sent} offline changes to Turso!`);
       }
     };
 
@@ -716,7 +731,7 @@ export function App() {
       unsubResume();
       window.removeEventListener("online", onOnline);
     };
-  }, [wakeLockActive, offlineSim, edgeArmed, outboxCount, edgeConfig]);
+  }, [hydrated, wakeLockActive, offlineSim, edgeArmed, outboxCount]);
 
   const commitRecipeToHousehold = (contract: RecipeContractV1, replaceSlotIndex: number | null = null) => {
     const record = buildHouseholdRecipeRecord(contract);
@@ -834,23 +849,13 @@ export function App() {
     setEdgeBusy("sync");
     setEdgeSyncFeedback({ tone: "info", text: "⏳ Syncing household library, logs & outbox to Turso…" });
     const outbox = await readOfflineOutbox();
-    const { shoppingStates } = extractOutboxSyncPayload(outbox);
+    const { shoppingStates, sentIds } = extractOutboxSyncPayload(outbox, recipes);
     const mergedStates: Array<{ ingredientKey: string; status: ShopItemStatus }> =
       shoppingStates.length > 0
         ? shoppingStates
         : Object.entries(shopStatus).map(([ingredientKey, status]) => ({ ingredientKey, status }));
     const res = await syncHouseholdViaEdge(edgeConfig, {
-      recipes: recipes.map((r) => ({
-        contract: r.contract,
-        saved: r.saved,
-        tier: r.tier,
-        partnerVerdict: r.partnerVerdict,
-        rankOrder: r.rankOrder,
-        timesCooked: r.timesCooked,
-        lastCookedAt: r.lastCookedAt,
-        tweaks: r.tweaks,
-        lastFeel: r.lastFeel,
-      })),
+      recipes: recipes.map(toSyncRecipe),
       shoppingStates: mergedStates,
       cookLogs,
       studioPrefs: {
@@ -870,8 +875,7 @@ export function App() {
       notify(res.message);
       return;
     }
-    await clearOfflineOutbox();
-    setOutboxCount(0);
+    setOutboxCount(await removeFromOutbox(sentIds));
     const timeLabel = new Date(res.data.syncedAt).toLocaleTimeString("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
@@ -959,21 +963,15 @@ export function App() {
     if (offlineSim) {
       const synced = outboxCount;
       if (synced > 0 && edgeArmed) {
-        const outbox = await readOfflineOutbox();
-        const { shoppingStates, recipes: queuedRecipes } = extractOutboxSyncPayload(outbox);
-        const res = await syncHouseholdViaEdge(edgeConfig, {
-          shoppingStates,
-          ...(queuedRecipes.length > 0 ? { recipes: queuedRecipes } : {}),
-        });
-        if (res.ok) {
-          await clearOfflineOutbox();
-          setOutboxCount(0);
-          setOfflineSim(false);
-          notify(`📶 5G Restored: ${synced} offline mutations synced to Turso!`);
-          return;
-        }
+        const result = await sendOutbox();
         setOfflineSim(false);
-        notify(`⚠️ 5G Restored, but Edge sync failed (${res.message}). Kept ${synced} items in Dexie.`);
+        if (result && result.sent > 0) {
+          const kept = result.left > 0 ? ` ${result.left} still queued.` : "";
+          notify(`📶 Back online: ${result.sent} offline changes synced.${kept}`);
+        } else {
+          const why = result?.error ? ` (${result.error})` : "";
+          notify(`⚠️ Back online, but nothing was synced${why}. ${synced} changes are still queued.`);
+        }
         return;
       }
       setOfflineSim(false);
