@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { EdgeLlmProvider } from "../lib/api/edgeClient";
+import { BackupControls } from "./BackupControls";
 
 interface SettingsTabProps {
   hydrated: boolean;
@@ -16,6 +17,7 @@ interface SettingsTabProps {
   onSyncNow: () => void;
   onPullFromEdge: () => void;
   onResetLocalData: () => void;
+  notify: (message: string) => void;
 }
 
 export function SettingsTab({
@@ -33,6 +35,7 @@ export function SettingsTab({
   onSyncNow,
   onPullFromEdge,
   onResetLocalData,
+  notify,
 }: SettingsTabProps) {
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -96,6 +99,8 @@ export function SettingsTab({
             </div>
           )}
         </div>
+
+        <BackupControls notify={notify} />
       </div>
 
       <div className="ks-card p-4 space-y-3">

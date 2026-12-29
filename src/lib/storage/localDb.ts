@@ -68,13 +68,28 @@ export interface OutboxMutation {
   createdAt: number;
 }
 
-interface StateEntry {
+export interface StateEntry {
   key: string;
   valueJson: string;
   updatedAt: number;
 }
 
+/** The few storage calls saving and loading need, so tests can simulate a failing device. */
+export interface KvStore {
+  get(key: string): Promise<StateEntry | undefined>;
+  put(row: StateEntry): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+}
+
+/** "empty" (new device) and "failed" (data may still be there) must never be confused: see App hydration. */
+export type LoadResult =
+  | { status: "empty" }
+  | { status: "failed"; reason: string }
+  | { status: "loaded"; state: Partial<PersistedHouseholdState>; rawJson: string };
+
 const STATE_SNAPSHOT_KEY = "household_state_v2";
+const LAST_GOOD_COPY_KEY = "household_state_last_good";
+const UNREADABLE_COPY_KEY = "household_state_unreadable";
 
 class SaltAndSageDexie extends Dexie {
   outbox!: Table<OutboxMutation, string>;
@@ -118,11 +133,35 @@ export function mergeSeedRecipes(
   return merged;
 }
 
-export async function loadPersistedHouseholdState(): Promise<Partial<PersistedHouseholdState> | null> {
+const LIST_FIELDS = ["recipes", "lineup", "cookLogs", "customShopExtras"] as const;
+const OBJECT_FIELDS = ["shopStatus", "miseChecked", "studioPrefs"] as const;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Checks only the outer shape. Throws when the saved data can't be used as household state. */
+export function parseHouseholdState(json: string): Partial<PersistedHouseholdState> {
+  const parsed: unknown = JSON.parse(json);
+  if (!isPlainObject(parsed)) throw new Error("Saved data is not in the expected format.");
+  for (const field of LIST_FIELDS) {
+    if (parsed[field] !== undefined && !Array.isArray(parsed[field])) {
+      throw new Error(`Saved "${field}" is not in the expected format.`);
+    }
+  }
+  for (const field of OBJECT_FIELDS) {
+    if (parsed[field] !== undefined && !isPlainObject(parsed[field])) {
+      throw new Error(`Saved "${field}" is not in the expected format.`);
+    }
+  }
+  return parsed as Partial<PersistedHouseholdState>;
+}
+
+export async function loadPersistedHouseholdState(store: KvStore = offlineDb.kv): Promise<LoadResult> {
   try {
-    const row = await offlineDb.kv.get(STATE_SNAPSHOT_KEY);
-    if (!row) return null;
-    const parsed = JSON.parse(row.valueJson) as Partial<PersistedHouseholdState>;
+    const row = await store.get(STATE_SNAPSHOT_KEY);
+    if (!row) return { status: "empty" };
+    const parsed = parseHouseholdState(row.valueJson);
     const dayMs = 24 * 60 * 60 * 1000;
     const refMs = row.updatedAt || Date.now();
 
@@ -151,22 +190,65 @@ export async function loadPersistedHouseholdState(): Promise<Partial<PersistedHo
       });
     }
 
-    return parsed;
+    return { status: "loaded", state: parsed, rawJson: row.valueJson };
+  } catch (err) {
+    return { status: "failed", reason: err instanceof Error ? err.message : "Unknown storage error" };
+  }
+}
+
+/** Returns false when the save failed, so the app can tell the user instead of losing work silently. */
+export async function savePersistedHouseholdState(
+  state: PersistedHouseholdState,
+  store: KvStore = offlineDb.kv,
+): Promise<boolean> {
+  return putStateJson(STATE_SNAPSHOT_KEY, JSON.stringify(state), store);
+}
+
+async function putStateJson(key: string, valueJson: string, store: KvStore): Promise<boolean> {
+  try {
+    await store.put({ key, valueJson, updatedAt: Date.now() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Keeps the data the app last opened with, once it has proved it can run on it. */
+export async function saveLastGoodCopy(rawJson: string, store: KvStore = offlineDb.kv): Promise<boolean> {
+  return putStateJson(LAST_GOOD_COPY_KEY, rawJson, store);
+}
+
+export async function readLastGoodCopy(store: KvStore = offlineDb.kv): Promise<StateEntry | null> {
+  try {
+    const row = await store.get(LAST_GOOD_COPY_KEY);
+    if (!row) return null;
+    parseHouseholdState(row.valueJson);
+    return row;
   } catch {
     return null;
   }
 }
 
-export async function savePersistedHouseholdState(state: PersistedHouseholdState): Promise<void> {
+/** Replaces the saved data, first setting the current copy aside so nothing is destroyed. */
+export async function replaceSavedState(valueJson: string, store: KvStore = offlineDb.kv): Promise<boolean> {
   try {
-    await offlineDb.kv.put({
-      key: STATE_SNAPSHOT_KEY,
-      valueJson: JSON.stringify(state),
-      updatedAt: Date.now(),
-    });
+    parseHouseholdState(valueJson);
+    const current = await store.get(STATE_SNAPSHOT_KEY).catch(() => undefined);
+    if (current) await store.put({ ...current, key: UNREADABLE_COPY_KEY });
+    await store.put({ key: STATE_SNAPSHOT_KEY, valueJson, updatedAt: Date.now() });
+    return true;
   } catch {
-    // Graceful fallback in restricted/headless environments without IndexedDB
+    return false;
   }
+}
+
+export async function restoreLastGoodCopy(store: KvStore = offlineDb.kv): Promise<boolean> {
+  const copy = await readLastGoodCopy(store);
+  return copy ? replaceSavedState(copy.valueJson, store) : false;
+}
+
+export async function readRawSavedState(store: KvStore = offlineDb.kv): Promise<string | null> {
+  return (await store.get(STATE_SNAPSHOT_KEY))?.valueJson ?? null;
 }
 
 export async function clearPersistedHouseholdState(): Promise<void> {

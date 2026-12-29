@@ -8,6 +8,7 @@ import { RatingModal } from "./components/RatingModal";
 import { SettingsTab } from "./components/SettingsTab";
 import { ShopTab } from "./components/ShopTab";
 import { StatsTab } from "./components/StatsTab";
+import { StorageRecovery } from "./components/StorageRecovery";
 import type { DinersMode, RecipeContractV1 } from "./contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
 import { type HouseholdRecipeRecord, SEED_HOUSEHOLD_RECIPES } from "./data/seedRecipes";
@@ -63,6 +64,7 @@ import {
   loadPersistedHouseholdState,
   mergeSeedRecipes,
   readOfflineOutbox,
+  saveLastGoodCopy,
   savePersistedHouseholdState,
 } from "./lib/storage/localDb";
 import { removeSampleLogs, removeSampleRatings } from "./lib/storage/sampleData";
@@ -211,8 +213,14 @@ function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: Edg
   return { apiBaseUrl: DEFAULT_EDGE_BASE_URL, syncToken: "", provider: "gemini" };
 }
 
+/** How long the app must run on loaded data before that data counts as the last good copy. */
+const LAST_GOOD_COPY_DELAY_MS = 5000;
+
 export function App() {
+  // Only true once saved data has been read successfully (or there was none). Nothing is saved before that.
   const [hydrated, setHydrated] = useState(false);
+  const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const [themeId, setThemeId] = useState<StudioThemeId>(() => {
     try {
@@ -294,10 +302,18 @@ export function App() {
   // Hydrate full household state from local Dexie (IndexedDB) on boot
   useEffect(() => {
     let cancelled = false;
+    let lastGoodTimer: number | undefined;
     void (async () => {
-      const [persisted, pendingOutbox] = await Promise.all([loadPersistedHouseholdState(), getOutboxCount()]);
+      const [loaded, pendingOutbox] = await Promise.all([loadPersistedHouseholdState(), getOutboxCount()]);
       if (cancelled) return;
-      if (persisted) {
+      if (loaded.status === "failed") {
+        setLoadFailure(loaded.reason);
+        return;
+      }
+      if (loaded.status === "loaded") {
+        const persisted = loaded.state;
+        const { rawJson } = loaded;
+        lastGoodTimer = window.setTimeout(() => void saveLastGoodCopy(rawJson), LAST_GOOD_COPY_DELAY_MS);
         if (persisted.recipes) {
           setRecipes(
             removeSampleRatings(
@@ -328,6 +344,7 @@ export function App() {
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(lastGoodTimer);
     };
   }, []);
 
@@ -381,7 +398,7 @@ export function App() {
         supermarket,
         pinnedWidgets,
       },
-    });
+    }).then((ok) => setSaveFailed(!ok));
   }, [
     hydrated,
     recipes,
@@ -809,6 +826,11 @@ export function App() {
   };
 
   const handleSyncNow = async () => {
+    if (!hydrated) {
+      // The screen shows defaults, not the real data, so pushing would overwrite the server with them.
+      notify("Your saved data hasn't loaded, so nothing was sent.");
+      return;
+    }
     setEdgeBusy("sync");
     setEdgeSyncFeedback({ tone: "info", text: "⏳ Syncing household library, logs & outbox to Turso…" });
     const outbox = await readOfflineOutbox();
@@ -1222,6 +1244,18 @@ export function App() {
     ? (recipes.find((r) => r.contract.id === duelOpponentId) ?? null)
     : null;
 
+  if (loadFailure !== null) {
+    return (
+      <div className="ks-shell" data-ks-theme={themeId} style={shellStyle}>
+        <StorageRecovery
+          title="Your saved data couldn't be opened"
+          explanation="Nothing has been deleted or overwritten. Try again first. If it keeps happening, export your data, then restore the last good copy."
+          detail={loadFailure}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="ks-shell" data-ks-theme={themeId} style={shellStyle}>
       <div className="max-w-6xl mx-auto p-3 sm:p-5 pb-24 md:pb-5 space-y-4">
@@ -1479,6 +1513,16 @@ export function App() {
           ))}
         </nav>
 
+        {saveFailed && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl text-xs font-semibold bg-amber-500/15 border border-amber-500/50"
+          >
+            ⚠️ Your latest changes aren't being saved on this device. Check there is free storage, then export
+            your data from the Sync tab before closing the app.
+          </div>
+        )}
+
         {/* Android Share-Sheet Clip Banner */}
         {sharedClip && (
           <div className="ks-card p-3.5 flex flex-wrap items-center justify-between gap-2 border-2 border-[var(--ks-accent)]">
@@ -1687,6 +1731,7 @@ export function App() {
             onSyncNow={() => void handleSyncNow()}
             onPullFromEdge={() => void handlePullFromEdge()}
             onResetLocalData={() => void resetLocalDemoData()}
+            notify={notify}
           />
         )}
 

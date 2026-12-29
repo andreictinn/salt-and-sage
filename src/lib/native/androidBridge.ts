@@ -17,6 +17,7 @@ declare global {
     SaltSageNative?: {
       consumePendingShare?: () => string | null;
       setStatusBarDarkTheme?: (isDarkBackground: boolean) => void;
+      saveTextFile?: (fileName: string, content: string) => void;
     };
   }
 }
@@ -71,6 +72,35 @@ export function extractSharedHttpsUrl(rawText: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Saves a text file where the user chooses. Android's WebView ignores download links, so the app
+ * uses the system "Save to" screen there and a normal download in browsers.
+ */
+export function saveTextFile(fileName: string, content: string): Promise<"saved" | "cancelled" | "failed"> {
+  const nativeSave = window.SaltSageNative?.saveTextFile;
+  if (isNativeAndroid()) {
+    if (!nativeSave) return Promise.resolve("failed");
+    return new Promise((resolve) => {
+      window.addEventListener(
+        "saltandsage:filesaved",
+        (ev) => {
+          const result = (ev as CustomEvent<string>).detail;
+          resolve(result === "saved" || result === "cancelled" ? result : "failed");
+        },
+        { once: true },
+      );
+      window.SaltSageNative?.saveTextFile?.(fileName, content);
+    });
+  }
+  const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return Promise.resolve("saved");
 }
 
 export async function setNativeKeepAwake(enabled: boolean): Promise<void> {

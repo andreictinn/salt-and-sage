@@ -1,17 +1,28 @@
 package uk.saltandsage.app;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private String pendingShareJson = null;
+    private String pendingFileContent = null;
+
+    private final ActivityResultLauncher<String> createFile = registerForActivityResult(
+        new ActivityResultContracts.CreateDocument("application/json"),
+        this::writePendingFile
+    );
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,7 +78,58 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /** Writes the backup to the file the user picked, then tells the web app how it went. */
+    private void writePendingFile(Uri uri) {
+        String content = pendingFileContent;
+        pendingFileContent = null;
+        if (uri == null) {
+            reportFileSaved("cancelled");
+            return;
+        }
+        if (content == null) {
+            reportFileSaved("failed");
+            return;
+        }
+        new Thread(() -> {
+            String result = "failed";
+            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out != null) {
+                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    result = "saved";
+                }
+            } catch (Exception ignored) {
+                // Reported to the user as a failed export
+            }
+            String finalResult = result;
+            runOnUiThread(() -> reportFileSaved(finalResult));
+        }).start();
+    }
+
+    private void reportFileSaved(String result) {
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+        this.bridge.getWebView().evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('saltandsage:filesaved', { detail: '" + result + "' }));",
+            null
+        );
+    }
+
     public class SaltSageNativeBridge {
+        @JavascriptInterface
+        public void saveTextFile(String fileName, String content) {
+            runOnUiThread(() -> {
+                pendingFileContent = content;
+                try {
+                    createFile.launch(fileName);
+                } catch (Exception e) {
+                    pendingFileContent = null;
+                    reportFileSaved("failed");
+                }
+            });
+        }
+
         @JavascriptInterface
         public synchronized String consumePendingShare() {
             String out = pendingShareJson;
