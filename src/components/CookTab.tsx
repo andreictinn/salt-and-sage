@@ -1,20 +1,10 @@
+import { useState } from "react";
 import type { DinersMode } from "../contracts/recipe.v1";
 import type { UkCatalogItem } from "../data/cofidUkCatalog";
 import type { HouseholdRecipeRecord } from "../data/seedRecipes";
-import {
-  cancelKitchenTimerNotification,
-  scheduleKitchenTimerNotification,
-} from "../lib/native/androidBridge";
+import { MAX_TIMER_MINUTES, findStepTimer, formatTimer, secondsLeft } from "../lib/cooking/timers";
+import type { KitchenTimers } from "../lib/cooking/useKitchenTimers";
 import { StepTokenText } from "./StepTokenText";
-
-interface TimerOwner {
-  recipeId: string;
-  stepIndex: number;
-}
-
-function formatTimer(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
 
 interface CookTabProps {
   recipes: readonly HouseholdRecipeRecord[];
@@ -23,20 +13,15 @@ interface CookTabProps {
   activeStepIndex: number;
   cookDetailMode: "detailed" | "recap";
   miseChecked: Record<string, boolean>;
-  wakeLockActive: boolean;
-  timerRemaining: number | null;
-  timerRunning: boolean;
-  timerOwner: TimerOwner | null;
+  keepScreenOn: boolean;
+  kitchen: KitchenTimers;
   dinersPillLabel: string;
   catalog: Readonly<Record<string, UkCatalogItem>>;
   onSelectRecipe: (recipeId: string) => void;
   onToggleDetailMode: () => void;
-  onToggleWakeLock: () => void;
+  onToggleKeepScreenOn: () => void;
   onToggleMise: (key: string) => void;
   onStepChange: (nextStep: number) => void;
-  onTimerUpdate: (owner: TimerOwner, remaining: number, running: boolean) => void;
-  onTimerClear: () => void;
-  onOpenTimerStep: () => void;
   onOpenRatingModal: (recipeId: string) => void;
 }
 
@@ -47,22 +32,19 @@ export function CookTab({
   activeStepIndex,
   cookDetailMode,
   miseChecked,
-  wakeLockActive,
-  timerRemaining,
-  timerRunning,
-  timerOwner,
+  keepScreenOn,
+  kitchen,
   dinersPillLabel,
   catalog,
   onSelectRecipe,
   onToggleDetailMode,
-  onToggleWakeLock,
+  onToggleKeepScreenOn,
   onToggleMise,
   onStepChange,
-  onTimerUpdate,
-  onTimerClear,
-  onOpenTimerStep,
   onOpenRatingModal,
 }: CookTabProps) {
+  const [quickLabel, setQuickLabel] = useState("");
+  const [quickMinutes, setQuickMinutes] = useState("");
   const currentStep = activeCookRecord.contract.steps[activeStepIndex] ?? activeCookRecord.contract.steps[0];
   if (!currentStep) return null;
 
@@ -70,33 +52,13 @@ export function CookTab({
   const isScaled = targetPortions !== activeCookRecord.contract.defaultPortions;
 
   const recipeId = activeCookRecord.contract.id;
-  const isTimerOnThisStep = timerOwner?.recipeId === recipeId && timerOwner.stepIndex === activeStepIndex;
-  const timerElsewhere = timerOwner && !isTimerOnThisStep && timerRemaining !== null ? timerOwner : null;
-  const timerElsewhereTitle =
-    timerElsewhere && timerElsewhere.recipeId !== recipeId
-      ? recipes.find((r) => r.contract.id === timerElsewhere.recipeId)?.contract.title
-      : undefined;
-  const isRunningHere = isTimerOnThisStep && timerRunning;
-  const secondsHere = isTimerOnThisStep && timerRemaining ? timerRemaining : currentStep.timerSeconds;
+  const stepTimer = findStepTimer(kitchen.timers, recipeId, activeStepIndex);
+  const secondsHere = stepTimer ? secondsLeft(stepTimer, kitchen.now) : currentStep.timerSeconds;
+  const quickMinutesValue = Number(quickMinutes);
+  const quickValid = quickMinutesValue > 0 && quickMinutesValue <= MAX_TIMER_MINUTES;
 
   return (
     <section className="space-y-3">
-      {timerElsewhere && timerRemaining !== null && (
-        <button
-          type="button"
-          onClick={onOpenTimerStep}
-          className="sticky top-2 z-30 w-full px-4 py-3 rounded-xl ks-btn-primary text-sm font-bold flex items-center justify-between gap-3 shadow-lg"
-        >
-          <span className="truncate min-w-0">
-            ⏱️ Step {timerElsewhere.stepIndex + 1}
-            {timerElsewhereTitle ? ` · ${timerElsewhereTitle}` : ""}
-          </span>
-          <span className="font-mono shrink-0">
-            {timerRemaining <= 0 ? "Done" : `${formatTimer(timerRemaining)}${timerRunning ? "" : " paused"}`}
-          </span>
-        </button>
-      )}
-
       <div className="ks-card p-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           <select
@@ -124,10 +86,10 @@ export function CookTab({
           </button>
           <button
             type="button"
-            onClick={onToggleWakeLock}
-            className={`px-3 py-1.5 rounded-xl font-semibold ${wakeLockActive ? "ks-btn-primary" : "ks-btn-outline"}`}
+            onClick={onToggleKeepScreenOn}
+            className={`px-3 py-1.5 rounded-xl font-semibold ${keepScreenOn ? "ks-btn-primary" : "ks-btn-outline"}`}
           >
-            {wakeLockActive ? "🔆 Screen Wake Lock ON" : "🌙 Wake Lock Off"}
+            {keepScreenOn ? "🔆 Screen stays on" : "🌙 Screen can sleep"}
           </button>
         </div>
       </div>
@@ -230,27 +192,29 @@ export function CookTab({
                 <div className="flex gap-2 text-xs">
                   <button
                     type="button"
-                    onClick={() => {
-                      const nextRunning = !isRunningHere;
-                      onTimerUpdate({ recipeId, stepIndex: activeStepIndex }, secondsHere, nextRunning);
-                      if (nextRunning) {
-                        void scheduleKitchenTimerNotification(secondsHere, activeCookRecord.contract.title);
-                      } else {
-                        void cancelKitchenTimerNotification();
-                      }
-                    }}
+                    onClick={() =>
+                      stepTimer && secondsHere > 0
+                        ? kitchen.togglePause(stepTimer.id)
+                        : kitchen.start(
+                            `Step ${activeStepIndex + 1} · ${activeCookRecord.contract.title}`,
+                            currentStep.timerSeconds,
+                            { recipeId, stepIndex: activeStepIndex },
+                          )
+                    }
                     className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold"
                   >
-                    {isRunningHere
-                      ? "⏸ Pause"
-                      : timerElsewhere && timerRunning
-                        ? `▶ Replace Step ${timerElsewhere.stepIndex + 1} timer`
-                        : "▶ Start Timer"}
+                    {!stepTimer
+                      ? "▶ Start Timer"
+                      : secondsHere <= 0
+                        ? "▶ Start again"
+                        : stepTimer.endAt === null
+                          ? "▶ Resume"
+                          : "⏸ Pause"}
                   </button>
-                  {isTimerOnThisStep && (
+                  {stepTimer && (
                     <button
                       type="button"
-                      onClick={onTimerClear}
+                      onClick={() => kitchen.clear(stepTimer.id)}
                       className="px-3 py-1.5 rounded-xl ks-btn-outline"
                     >
                       Reset
@@ -259,6 +223,46 @@ export function CookTab({
                 </div>
               </div>
             )}
+
+            <form
+              className="flex items-center gap-2 text-xs"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!quickValid) return;
+                kitchen.start(quickLabel.trim() || "Extra timer", Math.round(quickMinutesValue * 60));
+                setQuickLabel("");
+                setQuickMinutes("");
+              }}
+            >
+              <input
+                type="text"
+                value={quickLabel}
+                onChange={(e) => setQuickLabel(e.target.value)}
+                maxLength={40}
+                placeholder="Extra timer, e.g. Rice"
+                aria-label="Extra timer name"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl ks-subcard"
+              />
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0.5"
+                max={MAX_TIMER_MINUTES}
+                step="0.5"
+                value={quickMinutes}
+                onChange={(e) => setQuickMinutes(e.target.value)}
+                placeholder="Mins"
+                aria-label="Extra timer minutes"
+                className="w-16 px-2 py-2 rounded-xl ks-subcard"
+              />
+              <button
+                type="submit"
+                disabled={!quickValid}
+                className="px-3 py-2 rounded-xl ks-btn-outline font-bold disabled:opacity-40"
+              >
+                ▶ Start
+              </button>
+            </form>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

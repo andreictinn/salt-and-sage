@@ -9,6 +9,7 @@ import { SettingsTab } from "./components/SettingsTab";
 import { ShopTab } from "./components/ShopTab";
 import { StatsTab } from "./components/StatsTab";
 import { StorageRecovery } from "./components/StorageRecovery";
+import { TimerBar } from "./components/TimerBar";
 import type { DinersMode, RecipeContractV1 } from "./contracts/recipe.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
 import { type HouseholdRecipeRecord, SEED_HOUSEHOLD_RECIPES } from "./data/seedRecipes";
@@ -24,6 +25,7 @@ import {
   syncHouseholdViaEdge,
   toSyncRecipe,
 } from "./lib/api/edgeClient";
+import { useKitchenTimers } from "./lib/cooking/useKitchenTimers";
 import {
   UK_SUPERMARKETS,
   type UkSupermarketId,
@@ -31,7 +33,6 @@ import {
 } from "./lib/costing/uk-supermarkets";
 import {
   type SharedRecipePayload,
-  cancelKitchenTimerNotification,
   setNativeKeepAwake,
   subscribeAppResume,
   subscribeNativeBackButton,
@@ -283,13 +284,7 @@ export function App() {
   const [activeCookStep, setActiveCookStep] = useState(0);
   const [cookDetailMode, setCookDetailMode] = useState<"detailed" | "recap">("detailed");
   const [miseChecked, setMiseChecked] = useState<Record<string, boolean>>({});
-  const [wakeLockActive, setWakeLockActive] = useState(false);
-  const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerEndAt, setTimerEndAt] = useState<number | null>(null);
-  // The timer belongs to the step it was started on, so it survives moving between steps and recipes
-  const [timerOwner, setTimerOwner] = useState<{ recipeId: string; stepIndex: number } | null>(null);
-
+  const [keepScreenOn, setKeepScreenOn] = useState(true);
   const [cookLogs, setCookLogs] = useState<CookLogEntry[]>([]);
   const [statsHorizon, setStatsHorizon] = useState<StatsHorizon>("month");
   const [statsPeriodOffset, setStatsPeriodOffset] = useState(0);
@@ -428,23 +423,6 @@ export function App() {
     pinnedWidgets,
   ]);
 
-  // Wall-clock kitchen timer (immune to Android WebView background throttling)
-  useEffect(() => {
-    if (!timerRunning || timerEndAt === null) return;
-    const syncRemaining = () => {
-      const left = Math.max(0, Math.ceil((timerEndAt - Date.now()) / 1000));
-      setTimerRemaining(left);
-      if (left <= 0) {
-        setTimerRunning(false);
-        setTimerEndAt(null);
-        setToast("⏰ Kitchen Timer Finished!");
-      }
-    };
-    syncRemaining();
-    const id = window.setInterval(syncRemaining, 500);
-    return () => window.clearInterval(id);
-  }, [timerRunning, timerEndAt]);
-
   const notify = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -487,12 +465,15 @@ export function App() {
     };
   }, [addRecipeModalState.open, duelSession, ratingModalRecipeId, customiserOpen, activeTab]);
 
-  // Native Keep-Awake + Web Screen Wake Lock API for Countertop Tablet Mode
-  const toggleScreenWakeLock = async () => {
-    const next = !wakeLockActive;
-    await setNativeKeepAwake(next);
-    setWakeLockActive(next);
-  };
+  const kitchen = useKitchenTimers(notify);
+
+  // Keep the screen on while a recipe step is open, unless the cook turned that off
+  const wakeLockActive = keepScreenOn && hydrated && activeTab === "cook";
+  useEffect(() => {
+    if (!wakeLockActive) return;
+    void setNativeKeepAwake(true);
+    return () => void setNativeKeepAwake(false);
+  }, [wakeLockActive]);
 
   // Merged Two-Stage Supermarket Basket + Costing (includes custom shop extras)
   const shoppingBasket = useMemo(() => {
@@ -634,14 +615,6 @@ export function App() {
     );
     setHideInTrolley(false);
     notify("🧺 New shop started. Cupboard staples are still marked as at home.");
-  };
-
-  const clearKitchenTimer = () => {
-    setTimerRunning(false);
-    setTimerRemaining(null);
-    setTimerEndAt(null);
-    setTimerOwner(null);
-    void cancelKitchenTimerNotification();
   };
 
   const addCustomShopExtra = async () => {
@@ -1149,7 +1122,7 @@ export function App() {
     setCookLogs((prev) => [newLog, ...prev]);
     setLineup((prev) => prev.filter((l) => l.recipeId !== rec.contract.id));
     clearPrepTicks(rec.contract.id, rec.contract.miseEnPlace.length);
-    if (timerOwner?.recipeId === rec.contract.id) clearKitchenTimer();
+    kitchen.clearForRecipe(rec.contract.id);
     if (activeCookId === rec.contract.id) setActiveCookStep(0);
     setRatingModalRecipeId(null);
     setRatingTweakChip(null);
@@ -1531,6 +1504,15 @@ export function App() {
           ))}
         </nav>
 
+        <TimerBar
+          kitchen={kitchen}
+          onOpenStep={(recipeId, stepIndex) => {
+            setActiveCookId(recipeId);
+            setActiveCookStep(stepIndex);
+            setActiveTab("cook");
+          }}
+        />
+
         {saveFailed && (
           <div
             role="alert"
@@ -1671,9 +1653,8 @@ export function App() {
             activeStepIndex={activeStepIndex}
             cookDetailMode={cookDetailMode}
             miseChecked={miseChecked}
-            wakeLockActive={wakeLockActive}
-            timerRemaining={timerRemaining}
-            timerRunning={timerRunning}
+            keepScreenOn={keepScreenOn}
+            kitchen={kitchen}
             dinersPillLabel={DINERS_LABELS[activeCookRecord.contract.dinersMode].pill}
             catalog={UK_COFID_CATALOG}
             onSelectRecipe={(recipeId) => {
@@ -1681,23 +1662,9 @@ export function App() {
               setActiveCookStep(0);
             }}
             onToggleDetailMode={() => setCookDetailMode((m) => (m === "detailed" ? "recap" : "detailed"))}
-            onToggleWakeLock={() => void toggleScreenWakeLock()}
+            onToggleKeepScreenOn={() => setKeepScreenOn((on) => !on)}
             onToggleMise={(key) => setMiseChecked((p) => ({ ...p, [key]: !p[key] }))}
-            timerOwner={timerOwner}
             onStepChange={setActiveCookStep}
-            onTimerUpdate={(owner, remaining, running) => {
-              setTimerOwner(owner);
-              setTimerRemaining(remaining);
-              setTimerRunning(running);
-              setTimerEndAt(running ? Date.now() + remaining * 1000 : null);
-            }}
-            onTimerClear={clearKitchenTimer}
-            onOpenTimerStep={() => {
-              if (!timerOwner) return;
-              setActiveCookId(timerOwner.recipeId);
-              setActiveCookStep(timerOwner.stepIndex);
-              if (timerRemaining === 0) clearKitchenTimer();
-            }}
             onOpenRatingModal={(recipeId) => setRatingModalRecipeId(recipeId)}
           />
         )}

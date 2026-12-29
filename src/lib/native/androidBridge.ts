@@ -3,7 +3,7 @@ import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 
-const KITCHEN_TIMER_NOTIFICATION_ID = 4201;
+const TIMER_CHANNEL_ID = "kitchen-timers";
 
 export interface SharedRecipePayload {
   text: string;
@@ -103,6 +103,8 @@ export function saveTextFile(fileName: string, content: string): Promise<"saved"
   return Promise.resolve("saved");
 }
 
+let webWakeLock: WakeLockSentinel | null = null;
+
 export async function setNativeKeepAwake(enabled: boolean): Promise<void> {
   if (isNativeAndroid()) {
     try {
@@ -117,51 +119,78 @@ export async function setNativeKeepAwake(enabled: boolean): Promise<void> {
     }
   }
 
-  if (enabled && "wakeLock" in navigator) {
-    try {
-      await navigator.wakeLock.request("screen");
-    } catch {
-      // Browser may reject if tab unfocused
+  try {
+    if (enabled && "wakeLock" in navigator) {
+      const lock = await navigator.wakeLock.request("screen");
+      await webWakeLock?.release();
+      webWakeLock = lock;
+    } else {
+      await webWakeLock?.release();
+      webWakeLock = null;
     }
+  } catch {
+    // Browser may reject if tab unfocused
   }
 }
 
-export async function scheduleKitchenTimerNotification(
-  seconds: number,
-  recipeTitle: string,
-): Promise<boolean> {
-  if (!isNativeAndroid() || seconds <= 0) return false;
+/** "blocked": no alert outside the app. "late": Android may delay it. */
+export type TimerAlertStatus = "ok" | "blocked" | "late";
+
+export async function getTimerAlertStatus(): Promise<TimerAlertStatus> {
+  if (!isNativeAndroid()) return "ok";
   try {
-    const perm = await LocalNotifications.checkPermissions();
-    if (perm.display !== "granted") {
+    if ((await LocalNotifications.checkPermissions()).display !== "granted") return "blocked";
+    const exact = await LocalNotifications.checkExactNotificationSetting();
+    return exact.exact_alarm === "granted" ? "ok" : "late";
+  } catch {
+    return "late";
+  }
+}
+
+export async function scheduleTimerAlert(timer: {
+  id: number;
+  label: string;
+  endAt: number | null;
+}): Promise<void> {
+  if (!isNativeAndroid() || timer.endAt === null) return;
+  try {
+    if ((await LocalNotifications.checkPermissions()).display !== "granted") {
       const req = await LocalNotifications.requestPermissions();
-      if (req.display !== "granted") return false;
+      if (req.display !== "granted") return;
     }
-    await LocalNotifications.cancel({
-      notifications: [{ id: KITCHEN_TIMER_NOTIFICATION_ID }],
+    await LocalNotifications.createChannel({
+      id: TIMER_CHANNEL_ID,
+      name: "Kitchen timers",
+      description: "Alerts when a cooking timer finishes",
+      importance: 5,
+      vibration: true,
     });
+    // Asking for an exact alarm that isn't allowed would open Android settings in the middle of cooking
+    const exact = (await LocalNotifications.checkExactNotificationSetting()).exact_alarm === "granted";
+    await LocalNotifications.cancel({ notifications: [{ id: timer.id }] });
+    if (timer.endAt <= Date.now()) return;
     await LocalNotifications.schedule({
       notifications: [
         {
-          id: KITCHEN_TIMER_NOTIFICATION_ID,
-          title: "⏰ Salt & Sage Kitchen Timer",
-          body: `Timer finished for ${recipeTitle}!`,
-          schedule: { at: new Date(Date.now() + seconds * 1000) },
+          id: timer.id,
+          title: `⏰ ${timer.label} is done`,
+          body: "Tap to open Salt & Sage",
+          channelId: TIMER_CHANNEL_ID,
+          foreground: true,
+          isExactNotification: exact,
+          schedule: { at: new Date(timer.endAt), allowWhileIdle: true },
         },
       ],
     });
-    return true;
   } catch {
-    return false;
+    // getTimerAlertStatus tells the cook when alerts can't be relied on
   }
 }
 
-export async function cancelKitchenTimerNotification(): Promise<void> {
+export async function cancelTimerAlert(id: number): Promise<void> {
   if (!isNativeAndroid()) return;
   try {
-    await LocalNotifications.cancel({
-      notifications: [{ id: KITCHEN_TIMER_NOTIFICATION_ID }],
-    });
+    await LocalNotifications.cancel({ notifications: [{ id }] });
   } catch {
     // Ignore cancellation failure
   }
