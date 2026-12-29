@@ -3,6 +3,7 @@ import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
 import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from "../../src/db/client";
 import { CLIP_RECIPE_PROMPT_MD, HOUSEHOLD_PROFILE_MD } from "../../src/generated/prompts";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
+import { describeAiFailure } from "../../src/lib/ai/failures";
 import {
   HOUSEHOLD_OWNED_EQUIPMENT,
   wrapUntrustedRecipeWebContent,
@@ -17,6 +18,7 @@ interface ClipRequestBody {
 }
 
 const MAX_FETCH_CHARS = 250_000;
+const PAGE_TIMEOUT_MS = 12_000;
 
 function isAllowedPublicHttpsUrl(rawUrl: string): boolean {
   try {
@@ -95,6 +97,7 @@ export async function onRequestPost(context: {
     if (trimmedUrl) {
       const upstream = await fetch(trimmedUrl, {
         headers: { "User-Agent": "SaltAndSageRecipeClipper/1.0" },
+        signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
       });
       if (!upstream.ok) {
         return withCors(
@@ -152,12 +155,7 @@ export async function onRequestPost(context: {
 
     return withCors(Response.json({ recipe }), context.request);
   } catch (err) {
-    return withCors(
-      Response.json(
-        { error: err instanceof Error ? err.message : "Failed to clip recipe." },
-        { status: 500 },
-      ),
-      context.request,
-    );
+    const { status, message } = describeAiFailure(err, "Failed to clip recipe.");
+    return withCors(Response.json({ error: message }, { status }), context.request);
   }
 }

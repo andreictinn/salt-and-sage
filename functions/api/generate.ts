@@ -4,6 +4,7 @@ import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
 import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from "../../src/db/client";
 import { GENERATE_RECIPE_PROMPT_MD, HOUSEHOLD_PROFILE_MD } from "../../src/generated/prompts";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
+import { describeAiFailure } from "../../src/lib/ai/failures";
 import { HOUSEHOLD_OWNED_EQUIPMENT } from "../../src/lib/validators/recipeGate";
 import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 
@@ -77,12 +78,7 @@ export async function onRequestPost(context: {
 
     return withCors(Response.json({ recipe }), context.request);
   } catch (err) {
-    return withCors(
-      Response.json(
-        { error: err instanceof Error ? err.message : "Failed to generate recipe." },
-        { status: 500 },
-      ),
-      context.request,
-    );
+    const { status, message } = describeAiFailure(err, "Failed to generate recipe.");
+    return withCors(Response.json({ error: message }, { status }), context.request);
   }
 }

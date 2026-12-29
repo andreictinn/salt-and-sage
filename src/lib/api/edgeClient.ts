@@ -1,6 +1,7 @@
 import type { DinersMode, RecipeContractV1 } from "../../contracts/recipe.v1";
 import type { HouseholdRecipeRecord } from "../../data/seedRecipes";
 import type { PulledHouseholdSnapshot } from "../../db/client";
+import { isTimeout } from "../ai/failures";
 import type { CookLogEntry, OutboxMutation, ShopItemStatus, StudioPrefs } from "../storage/localDb";
 
 export type EdgeLlmProvider = "gemini" | "claude" | "openai";
@@ -30,6 +31,13 @@ const BANNER_GRADIENTS: Record<DinersMode, string> = {
   both_of_us: "linear-gradient(135deg, #276749 0%, #c85a32 100%)",
   partner_vegan: "linear-gradient(135deg, #1d5038 0%, #4f772d 100%)",
   just_me: "linear-gradient(135deg, #7f1d1d 0%, #d97706 100%)",
+};
+
+/** The server gives up first in each case, so the app normally shows the server's own explanation. */
+const REQUEST_TIMEOUT_MS: Record<string, number> = {
+  "/api/generate": 70_000,
+  "/api/clip": 80_000,
+  "/api/sync": 30_000,
 };
 
 function mapProviderToEdge(provider: EdgeLlmProvider): "gemini" | "openai" | "anthropic" {
@@ -125,6 +133,7 @@ async function requestEdgeJson<T>(
   try {
     const res = await fetchImpl(resolveEdgeEndpoint(config.apiBaseUrl, path), {
       method,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS[path] ?? 30_000),
       headers: {
         ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
         "X-Household-Token": token,
@@ -150,7 +159,13 @@ async function requestEdgeJson<T>(
     return {
       ok: false,
       mode: "error",
-      message: err instanceof Error ? err.message : "Network request failed",
+      message: isTimeout(err)
+        ? "The server took too long to answer. Check your connection and try again."
+        : err instanceof TypeError
+          ? "Couldn't reach the server. Check your connection and try again."
+          : err instanceof Error
+            ? err.message
+            : "Network request failed",
     };
   }
 }

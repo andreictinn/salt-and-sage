@@ -78,7 +78,7 @@ npm run dev
 
 ### Production Edge & Cloud Sync Setup (Optional — £0.00/month Tier)
 Copy [`.env.example`](./.env.example) to `.dev.vars` (local Cloudflare Wrangler) or configure encrypted secrets in **Cloudflare Pages**:
-- `GEMINI_API_KEY` — Google AI Studio Free Tier (`gemini-2.5-flash`)
+- `GEMINI_API_KEY` — Google AI Studio Free Tier (model set in `src/lib/ai/client.ts`)
 - `TURSO_DATABASE_URL` & `TURSO_AUTH_TOKEN` — Turso `libSQL` Free Tier (initialise with [`src/db/schema.sql`](./src/db/schema.sql))
 - `HOUSEHOLD_SYNC_TOKEN` — Protects `/api/generate`, `/api/clip`, and `/api/sync` while keeping public visitors in local Sandbox Mode
 
