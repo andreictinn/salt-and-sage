@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import {
   type SupermarketProfile,
   UK_SUPERMARKETS,
   type UkSupermarketId,
 } from "../lib/costing/uk-supermarkets";
+import { groupByAisle } from "../lib/shopping/shopList";
 import type { CustomShopExtra, ShopItemStatus } from "../lib/storage/localDb";
 
 export interface MergedShopBasketItem {
@@ -51,6 +53,7 @@ export interface ShopTabProps {
   onAddCustomExtra: () => void;
   onUpdateCustomExtraStatus: (id: string, nextStatus: ShopItemStatus) => void;
   onRemoveCustomExtra: (id: string) => void;
+  onStartNewShop: () => void;
 }
 
 export function ShopTab({
@@ -70,7 +73,20 @@ export function ShopTab({
   onAddCustomExtra,
   onUpdateCustomExtraStatus,
   onRemoveCustomExtra,
+  onStartNewShop,
 }: ShopTabProps) {
+  // Two taps, so a stray thumb in the aisle can't wipe a half-finished shop
+  const [confirmNewShop, setConfirmNewShop] = useState(false);
+  useEffect(() => {
+    if (!confirmNewShop) return;
+    const id = window.setTimeout(() => setConfirmNewShop(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [confirmNewShop]);
+
+  const tickedCount =
+    shoppingBasket.storeItems.filter((x) => x.status === "in_trolley").length +
+    shoppingBasket.scaledExtras.filter((x) => x.status === "in_trolley").length;
+
   return (
     <section className="ks-card p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -126,7 +142,7 @@ export function ShopTab({
         </div>
       )}
 
-      <div className="flex items-center justify-between text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="ks-muted">
           Stage 1: Tap <strong>🏠 Have</strong> at home · Stage 2: Tick <strong>🛒 In Trolley</strong> in
           store
@@ -138,12 +154,28 @@ export function ShopTab({
         >
           {hideInTrolley ? "Show In-Trolley" : "Hide In-Trolley"}
         </button>
+        {tickedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              if (confirmNewShop) onStartNewShop();
+              setConfirmNewShop(!confirmNewShop);
+            }}
+            className={`w-full py-2.5 rounded-xl font-bold ${confirmNewShop ? "ks-btn-primary" : "ks-btn-outline"}`}
+          >
+            {confirmNewShop
+              ? `Tap again to clear ${tickedCount} ticked item${tickedCount === 1 ? "" : "s"}`
+              : "🧺 Start a new shop"}
+          </button>
+        )}
       </div>
 
-      <div className="space-y-2">
-        {shoppingBasket.storeItems
-          .filter((item) => !hideInTrolley || item.status !== "in_trolley")
-          .map((item) => {
+      {groupByAisle(
+        shoppingBasket.storeItems.filter((item) => !hideInTrolley || item.status !== "in_trolley"),
+      ).map((group) => (
+        <div key={group.aisle} className="space-y-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider">{group.aisle}</h3>
+          {group.items.map((item) => {
             const inTrolley = item.status === "in_trolley";
             return (
               <div
@@ -165,8 +197,7 @@ export function ShopTab({
                       {item.ukName}
                     </div>
                     <div className="text-xs ks-muted truncate">
-                      {item.aisle} · {item.gramsNeeded}g ({item.packsNeeded}× pack) ·{" "}
-                      {item.recipes.join(" + ")}
+                      {item.gramsNeeded}g ({item.packsNeeded}× pack) · {item.recipes.join(" + ")}
                     </div>
                   </div>
                 </button>
@@ -186,7 +217,8 @@ export function ShopTab({
               </div>
             );
           })}
-      </div>
+        </div>
+      ))}
 
       <div className="pt-3 border-t border-[var(--ks-border)] space-y-2.5">
         <div className="text-xs font-bold">

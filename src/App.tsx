@@ -28,6 +28,7 @@ import {
 } from "./lib/costing/uk-supermarkets";
 import {
   type SharedRecipePayload,
+  cancelKitchenTimerNotification,
   setNativeKeepAwake,
   subscribeAppResume,
   subscribeNativeBackButton,
@@ -45,6 +46,7 @@ import {
   getCurrentDuelOpponentId,
 } from "./lib/ranking/pairwiseRank";
 import { insertOrReplaceLineupSlot } from "./lib/recipes/recipeIntake";
+import { getItemsToClearForNewShop, getTicksToClearForRecipe } from "./lib/shopping/shopList";
 import { type StatsHorizon, filterLogsByPeriod, getPeriodRangeLabel } from "./lib/stats/periodWindow";
 import {
   type CookLogEntry,
@@ -302,6 +304,8 @@ export function App() {
   const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerEndAt, setTimerEndAt] = useState<number | null>(null);
+  // The timer belongs to the step it was started on, so it survives moving between steps and recipes
+  const [timerOwner, setTimerOwner] = useState<{ recipeId: string; stepIndex: number } | null>(null);
 
   const [cookLogs, setCookLogs] = useState<CookLogEntry[]>(INITIAL_LOGS);
   const [statsHorizon, setStatsHorizon] = useState<StatsHorizon>("month");
@@ -596,6 +600,52 @@ export function App() {
     }
   };
 
+  /** Puts items back on the list to buy, queueing the change when offline like any other tick. */
+  const markItemsNeeded = (ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    setShopStatus((prev) => {
+      const next = { ...prev };
+      for (const id of ids) next[id] = "need";
+      return next;
+    });
+    if (isOfflineNow()) {
+      void Promise.all(
+        ids.map((cofidId) => enqueueOfflineMutation("shopping_status", { cofidId, nextStatus: "need" })),
+      ).then((counts) => setOutboxCount((c) => Math.max(...counts, c + ids.length)));
+    }
+  };
+
+  const clearPrepTicks = (recipeId: string, stepCount: number) => {
+    setMiseChecked((prev) => {
+      const next = { ...prev };
+      for (let i = 0; i < stepCount; i++) delete next[`${recipeId}_${i}`];
+      return next;
+    });
+  };
+
+  /** A recipe newly added to the week needs buying and prepping again. */
+  const prepareRecipeForWeek = (contract: RecipeContractV1) => {
+    markItemsNeeded(getTicksToClearForRecipe(shopStatus, contract));
+    clearPrepTicks(contract.id, contract.miseEnPlace.length);
+  };
+
+  const startNewShop = () => {
+    markItemsNeeded(getItemsToClearForNewShop(shopStatus, UK_COFID_CATALOG));
+    setCustomShopExtras((prev) =>
+      prev.map((ex) => (ex.status === "in_trolley" ? { ...ex, status: "need" } : ex)),
+    );
+    setHideInTrolley(false);
+    notify("🧺 New shop started. Cupboard staples are still marked as at home.");
+  };
+
+  const clearKitchenTimer = () => {
+    setTimerRunning(false);
+    setTimerRemaining(null);
+    setTimerEndAt(null);
+    setTimerOwner(null);
+    void cancelKitchenTimerNotification();
+  };
+
   const addCustomShopExtra = async () => {
     const trimmed = newExtraName.trim();
     if (!trimmed) return;
@@ -685,6 +735,7 @@ export function App() {
     const record = buildHouseholdRecipeRecord(contract);
     setRecipes((prev) => [record, ...prev.filter((r) => r.contract.id !== record.contract.id)]);
     setLineup((prev) => insertOrReplaceLineupSlot(prev, record.contract, replaceSlotIndex));
+    prepareRecipeForWeek(record.contract);
     return record;
   };
 
@@ -974,6 +1025,7 @@ export function App() {
     }
     const pick = pool[Math.floor(Math.random() * pool.length)];
     if (!pick) return;
+    prepareRecipeForWeek(pick.contract);
     setLineup((prev) =>
       prev.map((item, i) =>
         i === idx
@@ -1084,6 +1136,9 @@ export function App() {
 
     setCookLogs((prev) => [newLog, ...prev]);
     setLineup((prev) => prev.filter((l) => l.recipeId !== rec.contract.id));
+    clearPrepTicks(rec.contract.id, rec.contract.miseEnPlace.length);
+    if (timerOwner?.recipeId === rec.contract.id) clearKitchenTimer();
+    if (activeCookId === rec.contract.id) setActiveCookStep(0);
     setRatingModalRecipeId(null);
     setRatingTweakChip(null);
     if (isOfflineNow()) {
@@ -1535,6 +1590,7 @@ export function App() {
             onChangeCravingPrompt={setCravingPromptInput}
             onGenerateFreshDish={() => void handleGenerateFreshDish()}
             onAddToLineup={(rec) => {
+              prepareRecipeForWeek(rec.contract);
               setLineup((prev) => [
                 ...prev,
                 {
@@ -1567,6 +1623,7 @@ export function App() {
             onAddCustomExtra={() => void addCustomShopExtra()}
             onUpdateCustomExtraStatus={(id, nextStatus) => void updateCustomExtraStatus(id, nextStatus)}
             onRemoveCustomExtra={removeCustomExtra}
+            onStartNewShop={startNewShop}
           />
         )}
 
@@ -1588,23 +1645,24 @@ export function App() {
             onSelectRecipe={(recipeId) => {
               setActiveCookId(recipeId);
               setActiveCookStep(0);
-              setTimerRunning(false);
-              setTimerRemaining(null);
-              setTimerEndAt(null);
             }}
             onToggleDetailMode={() => setCookDetailMode((m) => (m === "detailed" ? "recap" : "detailed"))}
             onToggleWakeLock={() => void toggleScreenWakeLock()}
             onToggleMise={(key) => setMiseChecked((p) => ({ ...p, [key]: !p[key] }))}
-            onStepChange={(nextStep) => {
-              setActiveCookStep(nextStep);
-              setTimerRunning(false);
-              setTimerRemaining(null);
-              setTimerEndAt(null);
-            }}
-            onTimerUpdate={(remaining, running) => {
+            timerOwner={timerOwner}
+            onStepChange={setActiveCookStep}
+            onTimerUpdate={(owner, remaining, running) => {
+              setTimerOwner(owner);
               setTimerRemaining(remaining);
               setTimerRunning(running);
-              setTimerEndAt(running && remaining !== null ? Date.now() + remaining * 1000 : null);
+              setTimerEndAt(running ? Date.now() + remaining * 1000 : null);
+            }}
+            onTimerClear={clearKitchenTimer}
+            onOpenTimerStep={() => {
+              if (!timerOwner) return;
+              setActiveCookId(timerOwner.recipeId);
+              setActiveCookStep(timerOwner.stepIndex);
+              if (timerRemaining === 0) clearKitchenTimer();
             }}
             onOpenRatingModal={(recipeId) => setRatingModalRecipeId(recipeId)}
           />

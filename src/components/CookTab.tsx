@@ -7,6 +7,15 @@ import {
 } from "../lib/native/androidBridge";
 import { StepTokenText } from "./StepTokenText";
 
+interface TimerOwner {
+  recipeId: string;
+  stepIndex: number;
+}
+
+function formatTimer(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 interface CookTabProps {
   recipes: readonly HouseholdRecipeRecord[];
   activeCookRecord: HouseholdRecipeRecord;
@@ -17,6 +26,7 @@ interface CookTabProps {
   wakeLockActive: boolean;
   timerRemaining: number | null;
   timerRunning: boolean;
+  timerOwner: TimerOwner | null;
   dinersPillLabel: string;
   catalog: Readonly<Record<string, UkCatalogItem>>;
   onSelectRecipe: (recipeId: string) => void;
@@ -24,7 +34,9 @@ interface CookTabProps {
   onToggleWakeLock: () => void;
   onToggleMise: (key: string) => void;
   onStepChange: (nextStep: number) => void;
-  onTimerUpdate: (remaining: number | null, running: boolean) => void;
+  onTimerUpdate: (owner: TimerOwner, remaining: number, running: boolean) => void;
+  onTimerClear: () => void;
+  onOpenTimerStep: () => void;
   onOpenRatingModal: (recipeId: string) => void;
 }
 
@@ -38,6 +50,7 @@ export function CookTab({
   wakeLockActive,
   timerRemaining,
   timerRunning,
+  timerOwner,
   dinersPillLabel,
   catalog,
   onSelectRecipe,
@@ -46,6 +59,8 @@ export function CookTab({
   onToggleMise,
   onStepChange,
   onTimerUpdate,
+  onTimerClear,
+  onOpenTimerStep,
   onOpenRatingModal,
 }: CookTabProps) {
   const currentStep = activeCookRecord.contract.steps[activeStepIndex] ?? activeCookRecord.contract.steps[0];
@@ -54,14 +69,40 @@ export function CookTab({
   const scale = targetPortions / Math.max(1, activeCookRecord.contract.defaultPortions);
   const isScaled = targetPortions !== activeCookRecord.contract.defaultPortions;
 
+  const recipeId = activeCookRecord.contract.id;
+  const isTimerOnThisStep = timerOwner?.recipeId === recipeId && timerOwner.stepIndex === activeStepIndex;
+  const timerElsewhere = timerOwner && !isTimerOnThisStep && timerRemaining !== null ? timerOwner : null;
+  const timerElsewhereTitle =
+    timerElsewhere && timerElsewhere.recipeId !== recipeId
+      ? recipes.find((r) => r.contract.id === timerElsewhere.recipeId)?.contract.title
+      : undefined;
+  const isRunningHere = isTimerOnThisStep && timerRunning;
+  const secondsHere = isTimerOnThisStep && timerRemaining ? timerRemaining : currentStep.timerSeconds;
+
   return (
     <section className="space-y-3">
+      {timerElsewhere && timerRemaining !== null && (
+        <button
+          type="button"
+          onClick={onOpenTimerStep}
+          className="sticky top-2 z-30 w-full px-4 py-3 rounded-xl ks-btn-primary text-sm font-bold flex items-center justify-between gap-3 shadow-lg"
+        >
+          <span className="truncate min-w-0">
+            ⏱️ Step {timerElsewhere.stepIndex + 1}
+            {timerElsewhereTitle ? ` · ${timerElsewhereTitle}` : ""}
+          </span>
+          <span className="font-mono shrink-0">
+            {timerRemaining <= 0 ? "Done" : `${formatTimer(timerRemaining)}${timerRunning ? "" : " paused"}`}
+          </span>
+        </button>
+      )}
+
       <div className="ks-card p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           <select
             value={activeCookRecord.contract.id}
             onChange={(e) => onSelectRecipe(e.target.value)}
-            className="px-3 py-1.5 rounded-xl ks-subcard text-xs sm:text-sm font-bold"
+            className="min-w-0 max-w-full truncate px-3 py-1.5 rounded-xl ks-subcard text-xs sm:text-sm font-bold"
             aria-label="Select recipe to cook"
           >
             {recipes.map((r) => (
@@ -185,37 +226,36 @@ export function CookTab({
 
             {currentStep.timerSeconds > 0 && (
               <div className="p-3 rounded-xl ks-subcard flex items-center justify-between">
-                <div className="font-mono text-lg font-bold">
-                  ⏱️ {Math.floor((timerRemaining ?? currentStep.timerSeconds) / 60)}:
-                  {String((timerRemaining ?? currentStep.timerSeconds) % 60).padStart(2, "0")}
-                </div>
+                <div className="font-mono text-lg font-bold">⏱️ {formatTimer(secondsHere)}</div>
                 <div className="flex gap-2 text-xs">
                   <button
                     type="button"
                     onClick={() => {
-                      const nextRunning = !timerRunning;
-                      const duration = timerRemaining ?? currentStep.timerSeconds;
-                      onTimerUpdate(duration, nextRunning);
+                      const nextRunning = !isRunningHere;
+                      onTimerUpdate({ recipeId, stepIndex: activeStepIndex }, secondsHere, nextRunning);
                       if (nextRunning) {
-                        void scheduleKitchenTimerNotification(duration, activeCookRecord.contract.title);
+                        void scheduleKitchenTimerNotification(secondsHere, activeCookRecord.contract.title);
                       } else {
                         void cancelKitchenTimerNotification();
                       }
                     }}
                     className="px-3.5 py-1.5 rounded-xl ks-btn-primary font-bold"
                   >
-                    {timerRunning ? "⏸ Pause" : "▶ Start Timer"}
+                    {isRunningHere
+                      ? "⏸ Pause"
+                      : timerElsewhere && timerRunning
+                        ? `▶ Replace Step ${timerElsewhere.stepIndex + 1} timer`
+                        : "▶ Start Timer"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onTimerUpdate(currentStep.timerSeconds, false);
-                      void cancelKitchenTimerNotification();
-                    }}
-                    className="px-3 py-1.5 rounded-xl ks-btn-outline"
-                  >
-                    Reset
-                  </button>
+                  {isTimerOnThisStep && (
+                    <button
+                      type="button"
+                      onClick={onTimerClear}
+                      className="px-3 py-1.5 rounded-xl ks-btn-outline"
+                    >
+                      Reset
+                    </button>
+                  )}
                 </div>
               </div>
             )}
