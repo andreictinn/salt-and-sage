@@ -3,7 +3,18 @@
 All notable changes to **Salt & Sage** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conventional Commits.
 
 ## [Unreleased]
+### Added
+- **Backup:** export everything on the device to a file and import it back (never includes the sync token). The last good copy of saved data is kept and can be restored.
+- **Leftovers plan:** after cooking, shows what to eat by when and what to freeze that day, following UK food-safety guidance (48 hours; 24 for cooked rice). Works for recipes already saved.
+- **Import review:** clipped recipes use the site's own recipe data when it has any, and nothing is saved until you've seen what was swapped, left out or missed.
+- **Nutrition:** fibre, saturated fat and salt per portion for each person, NHS daily figures for reference, and at most one fibre idea per recipe.
+- **Kitchen timers:** several labelled timers at once, each with its own alert. They survive the app closing.
+
 ### Fixed
+- **Data loss:** a failed load no longer replaces saved data with defaults, and failed saves are shown.
+- **Offline meals:** meals logged offline are now synced with their rating. Only changes the server accepted leave the queue.
+- **Damaged records:** a bad recipe or meal is set aside, named and kept in the backup instead of breaking the app. Crashes show a recovery screen.
+- **AI and imported recipes** get their own ID, so they can't replace a saved recipe.
 - **False "Synced" message:** sync, pull and AI recipes now fail with a clear message, and keep unsent changes, unless the server gives a real reply. A saved Edge URL that isn't a web address is replaced with the default when the app starts.
 - **Weekly loop:** adding a recipe to the week clears its old shopping and prep ticks, and `🧺 Start a new shop` clears the rest while keeping cupboard staples. Finishing a meal clears its prep ticks.
 - **Kitchen timer:** keeps running and stays visible when you move to another step or recipe.
@@ -14,6 +25,11 @@ All notable changes to **Salt & Sage** follow [Keep a Changelog](https://keepach
 - **Equipment:** recipes using the hob, fan oven, microwave or wok are no longer rejected.
 
 ### Changed
+- **AI model:** `gemini-3.5-flash-lite` replaces `gemini-2.5-flash`, which Google retired. In a small test both it and `gemini-3.8-flash` made three valid recipes, but it took 8–15s against 20–37s.
+- Requests now time out with a clear message, a busy AI service gets one retry, and request sizes are capped.
+- Capacitor 9.2.1 and matching plugin patches. Zod stays on v3: its memory advisory needs huge lists, which are refused first.
+- Recipes ask for 2 days in the fridge and freezing the rest, instead of 3–4 days.
+- Plant variety always counts the last 7 days. The screen stays awake while Cook Mode is open.
 - `/api/sync` no longer rejects already-saved recipes over food rules; the app names them after a push or pull instead.
 
 ## [0.2.0] - 2026-12-24

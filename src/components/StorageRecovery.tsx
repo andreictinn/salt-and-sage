@@ -54,6 +54,12 @@ export function StorageRecovery({ title, explanation, detail }: StorageRecoveryP
             </button>
           )}
         </div>
+        {lastGoodAt !== null && (
+          <p className="text-xs ks-muted">
+            Anything you changed after the time shown isn't in the last good copy. The data that couldn't be
+            opened is kept as well.
+          </p>
+        )}
         {message && <output className="block font-semibold">{message}</output>}
         <p className="text-xs ks-muted">Technical detail: {detail}</p>
       </div>
