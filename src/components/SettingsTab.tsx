@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { EdgeLlmProvider } from "../lib/api/edgeClient";
+import type { PersistedHouseholdState } from "../lib/storage/localDb";
 import type { QuarantinedItem } from "../lib/storage/quarantine";
 import { BackupControls } from "./BackupControls";
 
@@ -18,6 +19,7 @@ interface SettingsTabProps {
   onSyncNow: () => void;
   onPullFromEdge: () => void;
   onResetLocalData: () => void;
+  householdState: PersistedHouseholdState;
   setAsideItems: readonly QuarantinedItem[];
   notify: (message: string) => void;
 }
@@ -37,6 +39,7 @@ export function SettingsTab({
   onSyncNow,
   onPullFromEdge,
   onResetLocalData,
+  householdState,
   setAsideItems,
   notify,
 }: SettingsTabProps) {
@@ -103,7 +106,7 @@ export function SettingsTab({
           )}
         </div>
 
-        <BackupControls notify={notify} />
+        <BackupControls householdState={householdState} notify={notify} />
 
         {setAsideItems.length > 0 && (
           <div className="p-3.5 rounded-xl text-xs space-y-1 bg-amber-500/15 border border-amber-500/50">

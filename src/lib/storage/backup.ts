@@ -1,12 +1,15 @@
 import {
   type KvStore,
   type OutboxMutation,
+  type PersistedHouseholdState,
   offlineDb,
   parseHouseholdState,
   readRawSavedState,
   readSetAside,
   replaceSavedState,
+  storeSetAside,
 } from "./localDb";
+import type { QuarantinedItem } from "./quarantine";
 
 const BACKUP_APP_ID = "salt-and-sage";
 const BACKUP_VERSION = 1;
@@ -38,12 +41,16 @@ function pick(source: object, fields: readonly string[]): Record<string, unknown
   return Object.fromEntries(fields.filter((f) => values[f] !== undefined).map((f) => [f, values[f]]));
 }
 
-/** Builds the backup straight from storage, so it works even when the app itself can't open the data. */
+/**
+ * Pass the running app's own state when there is one: if saving is failing, storage is missing the newest
+ * changes. Without it the backup is read from storage, which works even when the app can't open the data.
+ */
 export async function buildBackupFromStorage(
   store: KvStore = offlineDb.kv,
   readOutbox: () => Promise<OutboxMutation[]> = () => offlineDb.outbox.toArray(),
+  liveState?: PersistedHouseholdState,
 ): Promise<string> {
-  const raw = await readRawSavedState(store);
+  const raw = liveState ? JSON.stringify(liveState) : await readRawSavedState(store);
   const backup: Record<string, unknown> = {
     app: BACKUP_APP_ID,
     backupVersion: BACKUP_VERSION,
@@ -63,8 +70,20 @@ export async function buildBackupFromStorage(
   return JSON.stringify(backup, null, 2);
 }
 
+function isQuarantinedItem(value: unknown): value is QuarantinedItem {
+  const item = value as QuarantinedItem | null;
+  return typeof item?.label === "string" && typeof item.reason === "string" && item.raw !== undefined;
+}
+
 export type ParsedBackup =
-  | { ok: true; stateJson: string; recipeCount: number; mealCount: number; exportedAt: string }
+  | {
+      ok: true;
+      stateJson: string;
+      setAside: QuarantinedItem[];
+      recipeCount: number;
+      mealCount: number;
+      exportedAt: string;
+    }
   | { ok: false; error: string };
 
 export function parseBackup(text: string): ParsedBackup {
@@ -80,6 +99,7 @@ export function parseBackup(text: string): ParsedBackup {
     return {
       ok: true,
       stateJson,
+      setAside: Array.isArray(file.setAside) ? file.setAside.filter(isQuarantinedItem) : [],
       recipeCount: state.recipes?.length ?? 0,
       mealCount: state.cookLogs?.length ?? 0,
       exportedAt: typeof file.exportedAt === "string" ? file.exportedAt : "",
@@ -89,8 +109,16 @@ export function parseBackup(text: string): ParsedBackup {
   }
 }
 
-export async function importBackup(stateJson: string, store: KvStore = offlineDb.kv): Promise<boolean> {
-  return replaceSavedState(stateJson, store);
+export async function importBackup(
+  backup: { stateJson: string; setAside: readonly QuarantinedItem[] },
+  store: KvStore = offlineDb.kv,
+): Promise<boolean> {
+  try {
+    if (backup.setAside.length > 0) await storeSetAside(backup.setAside, store);
+  } catch {
+    return false;
+  }
+  return replaceSavedState(backup.stateJson, store);
 }
 
 export function backupFileName(now: Date = new Date()): string {

@@ -62,6 +62,7 @@ import {
   type CornerStyle,
   type CustomShopExtra,
   type LineupEntry,
+  type PersistedHouseholdState,
   type ShopItemStatus,
   type StudioThemeId,
   clearOfflineOutbox,
@@ -394,9 +395,8 @@ export function App() {
   }, [edgeBaseUrl, syncTokenInput, activeLlmProvider]);
 
   // Persist full household state to Dexie whenever user mutates state post-hydration
-  useEffect(() => {
-    if (!hydrated) return;
-    void savePersistedHouseholdState({
+  const householdState = useMemo<PersistedHouseholdState>(
+    () => ({
       recipes,
       lineup,
       cookLogs,
@@ -413,24 +413,28 @@ export function App() {
         supermarket,
         pinnedWidgets,
       },
-    }).then((ok) => setSaveFailed(!ok));
-  }, [
-    hydrated,
-    recipes,
-    lineup,
-    cookLogs,
-    shopStatus,
-    customShopExtras,
-    miseChecked,
-    themeId,
-    customAccentHex,
-    cornerStyle,
-    kitchenName,
-    chefAvatar,
-    cardDensity,
-    supermarket,
-    pinnedWidgets,
-  ]);
+    }),
+    [
+      recipes,
+      lineup,
+      cookLogs,
+      shopStatus,
+      customShopExtras,
+      miseChecked,
+      themeId,
+      customAccentHex,
+      cornerStyle,
+      kitchenName,
+      chefAvatar,
+      cardDensity,
+      supermarket,
+      pinnedWidgets,
+    ],
+  );
+  useEffect(() => {
+    if (!hydrated) return;
+    void savePersistedHouseholdState(householdState).then((ok) => setSaveFailed(!ok));
+  }, [hydrated, householdState]);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -630,6 +634,7 @@ export function App() {
     notify("🧺 New shop started. Cupboard staples are still marked as at home.");
   };
 
+  // Hand-typed extras live on this device only, so they are never queued for the server
   const addCustomShopExtra = async () => {
     const trimmed = newExtraName.trim();
     if (!trimmed) return;
@@ -644,10 +649,6 @@ export function App() {
     };
     setCustomShopExtras((prev) => [extra, ...prev]);
     setNewExtraName("");
-    if (isOfflineNow()) {
-      const queued = await enqueueOfflineMutation("shopping_status", { customExtraAdded: extra });
-      setOutboxCount((c) => Math.max(queued, c + 1));
-    }
     notify(`➕ Added "${trimmed}" (£${safePrice.toFixed(2)}) to UK Shop!`);
   };
 
@@ -655,19 +656,10 @@ export function App() {
     setCustomShopExtras((prev) =>
       prev.map((item) => (item.id === id ? { ...item, status: nextStatus } : item)),
     );
-    if (isOfflineNow()) {
-      const queued = await enqueueOfflineMutation("shopping_status", { customExtraId: id, nextStatus });
-      setOutboxCount((c) => Math.max(queued, c + 1));
-    }
   };
 
   const removeCustomExtra = (id: string) => {
     setCustomShopExtras((prev) => prev.filter((item) => item.id !== id));
-    if (isOfflineNow()) {
-      void enqueueOfflineMutation("shopping_status", { customExtraRemovedId: id }).then((queued) =>
-        setOutboxCount((c) => Math.max(queued, c + 1)),
-      );
-    }
   };
 
   const edgeConfig = useMemo(
@@ -687,7 +679,8 @@ export function App() {
     outboxFlushRunning.current = true;
     try {
       const outbox = await readOfflineOutbox();
-      const { sentIds, ...payload } = extractOutboxSyncPayload(outbox, recipes);
+      const { sentIds, deviceOnlyIds, ...payload } = extractOutboxSyncPayload(outbox, recipes);
+      if (deviceOnlyIds.length > 0) setOutboxCount(await removeFromOutbox(deviceOnlyIds));
       if (sentIds.length === 0) return null;
       const res = await syncHouseholdViaEdge(edgeConfig, payload);
       if (!res.ok) return { sent: 0, left: outbox.length, error: res.message };
@@ -839,7 +832,11 @@ export function App() {
     setEdgeBusy("sync");
     setEdgeSyncFeedback({ tone: "info", text: "⏳ Syncing household library, logs & outbox to Turso…" });
     const outbox = await readOfflineOutbox();
-    const { shoppingStates, sentIds } = extractOutboxSyncPayload(outbox, recipes);
+    const { shoppingStates, sentIds, deviceOnlyIds } = extractOutboxSyncPayload(outbox, recipes);
+    // The server refuses a meal whose recipe it doesn't have, which would fail the whole sync
+    const knownRecipes = new Set(recipes.map((r) => r.contract.id));
+    const sendableLogs = cookLogs.filter((l) => knownRecipes.has(l.recipeId));
+    const heldBack = cookLogs.length - sendableLogs.length;
     const mergedStates: Array<{ ingredientKey: string; status: ShopItemStatus }> =
       shoppingStates.length > 0
         ? shoppingStates
@@ -847,7 +844,7 @@ export function App() {
     const res = await syncHouseholdViaEdge(edgeConfig, {
       recipes: recipes.map(toSyncRecipe),
       shoppingStates: mergedStates,
-      cookLogs,
+      cookLogs: sendableLogs,
       studioPrefs: {
         themeId,
         customAccentHex,
@@ -865,12 +862,12 @@ export function App() {
       notify(res.message);
       return;
     }
-    setOutboxCount(await removeFromOutbox(sentIds));
+    setOutboxCount(await removeFromOutbox([...sentIds, ...deviceOnlyIds]));
     const timeLabel = new Date(res.data.syncedAt).toLocaleTimeString("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
     });
-    const summary = `☁️ Synced ${recipes.length} recipes, ${cookLogs.length} logs & ${mergedStates.length} shop states at ${timeLabel}`;
+    const summary = `☁️ Synced ${recipes.length} recipes, ${sendableLogs.length} logs & ${mergedStates.length} shop states at ${timeLabel}${heldBack > 0 ? `. ${heldBack} meals kept on this device because their recipe is missing` : ""}`;
     const dietaryWarning = describeDietaryProblems(recipes.map((r) => r.contract));
     setEdgeSyncFeedback({ tone: dietaryWarning ? "err" : "ok", text: summary + dietaryWarning });
     notify(summary);
@@ -1083,7 +1080,7 @@ export function App() {
     notify(`🏆 Placed at #${assignedOverallRank} (bottom of ${duelSession.candidateTier}-Tier).`);
   };
 
-  const submitMealLog = async () => {
+  const submitMealLog = async (cookedAt: number) => {
     if (!ratingModalRecipeId) return;
     const rec = recipes.find((r) => r.contract.id === ratingModalRecipeId);
     if (!rec) return;
@@ -1107,7 +1104,7 @@ export function App() {
         tier: ratingTier,
         partnerVerdict: ratingPartnerVerdict,
         timesCooked: r.timesCooked + 1,
-        lastCookedAt: nowMs,
+        lastCookedAt: Math.max(r.lastCookedAt ?? 0, cookedAt),
         tweaks: nextTweaks,
         lastFeel: ratingFeel,
       };
@@ -1118,8 +1115,8 @@ export function App() {
     const newLog: CookLogEntry = {
       id: `log_${nowMs}`,
       recipeId: rec.contract.id,
-      cookedAt: nowMs,
-      dateLabel: new Date(nowMs).toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
+      cookedAt,
+      dateLabel: new Date(cookedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
       portions: loggedPortions,
       dinersMode: rec.contract.dinersMode,
       supermarket,
@@ -1128,7 +1125,7 @@ export function App() {
       feel: ratingFeel,
     };
 
-    setCookLogs((prev) => [newLog, ...prev]);
+    setCookLogs((prev) => [newLog, ...prev].sort((a, b) => b.cookedAt - a.cookedAt));
     setLineup((prev) => prev.filter((l) => l.recipeId !== rec.contract.id));
     clearPrepTicks(rec.contract.id, rec.contract.miseEnPlace.length);
     kitchen.clearForRecipe(rec.contract.id);
@@ -1527,6 +1524,7 @@ export function App() {
                 recipe={rec.contract}
                 portions={log.portions}
                 cookedAt={log.cookedAt}
+                logId={log.id}
                 showTitle
               />
             ) : null;
@@ -1727,6 +1725,7 @@ export function App() {
             onSyncNow={() => void handleSyncNow()}
             onPullFromEdge={() => void handlePullFromEdge()}
             onResetLocalData={() => void resetLocalDemoData()}
+            householdState={householdState}
             setAsideItems={setAsideItems}
             notify={notify}
           />
@@ -1802,7 +1801,7 @@ export function App() {
             tweakChip={ratingTweakChip}
             onTweakChipToggle={(tw) => setRatingTweakChip((cur) => (cur === tw ? null : tw))}
             onCancel={() => setRatingModalRecipeId(null)}
-            onSubmit={() => void submitMealLog()}
+            onSubmit={(cookedAt) => void submitMealLog(cookedAt)}
           />
         )}
 

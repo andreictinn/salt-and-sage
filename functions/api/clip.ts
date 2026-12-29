@@ -167,8 +167,9 @@ export async function onRequestPost(context: {
     });
 
     // Nothing is saved here: the cook checks the recipe first, and the app syncs it once they keep it
-    const recipe = withNewId(RecipeContractV1Schema.parse(draft));
-    if (trimmedUrl) recipe.sourceUrl = trimmedUrl;
+    const recipe = withNewId(
+      RecipeContractV1Schema.parse(trimmedUrl ? { ...draft, sourceUrl: new URL(trimmedUrl).href } : draft),
+    );
     const result: RecipeImport = {
       recipe,
       ingredients: buildImportReport(draft, recipe, sourceIngredients),

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RecipeContractV1Schema } from "../../contracts/recipe.v1";
 import { SEED_HOUSEHOLD_RECIPES } from "../../data/seedRecipes";
 
 const saved = vi.hoisted(() => vi.fn());
@@ -60,6 +61,13 @@ describe("Clip endpoint", () => {
     expect(json.recipe).not.toHaveProperty("importNotes");
     expect(json.recipe.id).not.toBe(contract.id);
     expect(saved).not.toHaveBeenCalled();
+  });
+
+  it("returns a recipe the app and sync will accept, however the address was typed", async () => {
+    vi.stubGlobal("fetch", async () => new Response("<p>200g lentils</p>"));
+    generated.mockResolvedValue(contract);
+    const json = (await (await clip({ url: "HTTPS://Example.com/pot" })).json()) as { recipe: unknown };
+    expect(RecipeContractV1Schema.safeParse(json.recipe).success).toBe(true);
   });
 
   it("falls back to the page text when there is no recipe data", async () => {

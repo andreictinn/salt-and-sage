@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { RecipeContractV1 } from "../contracts/recipe.v1";
+import { type LeftoverChoice, readLeftoverChoice, saveLeftoverChoice } from "../lib/cooking/leftoverChoices";
 import {
   type FridgeMeal,
   defaultPeopleEating,
@@ -14,6 +15,8 @@ interface LeftoversCardProps {
   portions: number;
   /** Null while planning, before the meal is logged as cooked. */
   cookedAt: number | null;
+  /** The logged meal, so the choices below are remembered. Null while planning. */
+  logId: string | null;
   showTitle?: boolean;
 }
 
@@ -25,9 +28,16 @@ function riceNote(meal: FridgeMeal): string {
 }
 
 /** What to eat, by when, and what to freeze. Worked out fresh each time, so older recipes get it too. */
-export function LeftoversCard({ recipe, portions, cookedAt, showTitle = false }: LeftoversCardProps) {
-  const [people, setPeople] = useState(defaultPeopleEating(recipe));
-  const [eatenNow, setEatenNow] = useState(Math.min(portions, defaultPeopleEating(recipe)));
+export function LeftoversCard({ recipe, portions, cookedAt, logId, showTitle = false }: LeftoversCardProps) {
+  const [{ people, eatenNow }, setChoice] = useState<LeftoverChoice>(() => {
+    const usual = defaultPeopleEating(recipe);
+    return (logId && readLeftoverChoice(logId)) || { people: usual, eatenNow: Math.min(portions, usual) };
+  });
+  const change = (next: Partial<LeftoverChoice>) => {
+    const choice = { people, eatenNow, ...next };
+    setChoice(choice);
+    if (logId) saveLeftoverChoice(logId, choice);
+  };
   const now = Date.now();
   const plan = planLeftovers({ recipe, portions, people, eatenNow, cookedAt });
   const freezeToday = cookedAt === null || wasCookedToday(cookedAt, now);
@@ -35,6 +45,7 @@ export function LeftoversCard({ recipe, portions, cookedAt, showTitle = false }:
   return (
     <div className="ks-subcard p-3 text-xs space-y-2">
       <div className="font-bold">🧊 Leftovers{showTitle ? `: ${recipe.title}` : " plan"}</div>
+      {cookedAt !== null && <p className="ks-muted">Cooked {formatEatBy(cookedAt)}</p>}
 
       {plan.fridge.length === 0 ? (
         <p>No leftovers from {plural(portions)}.</p>
@@ -82,8 +93,8 @@ export function LeftoversCard({ recipe, portions, cookedAt, showTitle = false }:
       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
         {(
           [
-            ["Eating now", [0, 1, 2], eatenNow, setEatenNow],
-            ["People per meal", [1, 2], people, setPeople],
+            ["Eaten when cooked", [0, 1, 2], eatenNow, (n: number) => change({ eatenNow: n })],
+            ["People per meal", [1, 2], people, (n: number) => change({ people: n })],
           ] as const
         ).map(([label, options, value, onChange]) => (
           <fieldset key={label} className="flex items-center gap-1">

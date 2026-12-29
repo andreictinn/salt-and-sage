@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { HouseholdRecipeRecord } from "../data/seedRecipes";
+import { parseEarlierCookTime, toDateTimeInput } from "../lib/cooking/leftovers";
 import type { RankableTier } from "../lib/ranking/pairwiseRank";
 
 const POST_MEAL_FEELS = [
@@ -26,7 +28,8 @@ interface RatingModalProps {
   tweakChip: string | null;
   onTweakChipToggle: (chip: string) => void;
   onCancel: () => void;
-  onSubmit: () => void;
+  /** When the meal was cooked. Leftover deadlines count from this. */
+  onSubmit: (cookedAt: number) => void;
 }
 
 export function RatingModal({
@@ -42,18 +45,54 @@ export function RatingModal({
   onCancel,
   onSubmit,
 }: RatingModalProps) {
+  // Null means it has just been cooked
+  const [earlier, setEarlier] = useState<string | null>(null);
+  const earlierMs = earlier === null ? null : parseEarlierCookTime(earlier, Date.now());
   return (
     <dialog
       open
       className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-black/60 flex items-center justify-center p-3 z-50"
       aria-labelledby="rating-modal-title"
     >
-      <div className="w-full max-w-md ks-card p-5 space-y-4 shadow-xl">
+      <div className="w-full max-w-md max-h-[94dvh] overflow-y-auto ks-card p-5 space-y-4 shadow-xl">
         <div>
           <h3 id="rating-modal-title" className="ks-heading font-bold text-base">
             Log Meal, Partner Verdict &amp; 30d Cooldown
           </h3>
           <p className="text-xs ks-muted truncate mt-0.5">{recipeTitle}</p>
+        </div>
+
+        <div className="space-y-1.5 text-xs">
+          <div className="font-bold ks-muted">Cooked when? (sets your leftovers dates)</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEarlier(null)}
+              className={`py-2 rounded-xl font-semibold ${earlier === null ? "ks-btn-primary" : "ks-btn-outline"}`}
+            >
+              Just now
+            </button>
+            <button
+              type="button"
+              onClick={() => setEarlier(toDateTimeInput(Date.now()))}
+              className={`py-2 rounded-xl font-semibold ${earlier !== null ? "ks-btn-primary" : "ks-btn-outline"}`}
+            >
+              Earlier
+            </button>
+          </div>
+          {earlier !== null && (
+            <>
+              <input
+                type="datetime-local"
+                value={earlier}
+                max={toDateTimeInput(Date.now())}
+                onChange={(e) => setEarlier(e.target.value)}
+                aria-label="Date and time it was cooked"
+                className="w-full px-3 py-2 rounded-xl ks-subcard"
+              />
+              {earlierMs === null && <p role="alert">Choose a time in the past.</p>}
+            </>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -136,8 +175,9 @@ export function RatingModal({
           </button>
           <button
             type="button"
-            onClick={onSubmit}
-            className="px-4 py-2 rounded-xl ks-btn-primary text-xs font-bold"
+            disabled={earlier !== null && earlierMs === null}
+            onClick={() => onSubmit(earlierMs ?? Date.now())}
+            className="disabled:opacity-40 px-4 py-2 rounded-xl ks-btn-primary text-xs font-bold"
           >
             Save Log →
           </button>

@@ -104,3 +104,15 @@ export function isLeftoverPlanCurrent(cookedAt: number, now: number): boolean {
 export function formatEatBy(eatBy: number): string {
   return new Date(eatBy).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
+
+/** The local date and time in the form a datetime-local input uses. */
+export function toDateTimeInput(ms: number): string {
+  const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+/** Null for an empty, unreadable or future time. */
+export function parseEarlierCookTime(value: string, now: number): number | null {
+  const ms = value ? new Date(value).getTime() : Number.NaN;
+  return Number.isFinite(ms) && ms <= now ? ms : null;
+}

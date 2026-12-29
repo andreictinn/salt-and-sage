@@ -7,10 +7,14 @@ import {
   importBackup,
   parseBackup,
 } from "../lib/storage/backup";
+import type { PersistedHouseholdState } from "../lib/storage/localDb";
 
-export async function exportBackup(): Promise<string> {
+export async function exportBackup(liveState?: PersistedHouseholdState): Promise<string> {
   try {
-    const result = await saveTextFile(backupFileName(), await buildBackupFromStorage());
+    const result = await saveTextFile(
+      backupFileName(),
+      await buildBackupFromStorage(undefined, undefined, liveState),
+    );
     if (result === "saved") return "💾 Backup exported.";
     return result === "cancelled" ? "Export cancelled." : "⚠️ The backup couldn't be saved. Try again.";
   } catch {
@@ -19,7 +23,10 @@ export async function exportBackup(): Promise<string> {
 }
 
 /** Export and import of everything saved on this device. */
-export function BackupControls({ notify }: { notify: (message: string) => void }) {
+export function BackupControls({
+  householdState,
+  notify,
+}: { householdState: PersistedHouseholdState; notify: (message: string) => void }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Extract<ParsedBackup, { ok: true }> | null>(null);
 
@@ -34,7 +41,7 @@ export function BackupControls({ notify }: { notify: (message: string) => void }
 
   const confirmImport = async () => {
     if (!pending) return;
-    if (await importBackup(pending.stateJson)) {
+    if (await importBackup(pending)) {
       window.location.reload();
       return;
     }
@@ -84,7 +91,7 @@ export function BackupControls({ notify }: { notify: (message: string) => void }
         <div className="flex gap-1.5">
           <button
             type="button"
-            onClick={() => void exportBackup().then(notify)}
+            onClick={() => void exportBackup(householdState).then(notify)}
             className="px-3 py-1.5 rounded-xl ks-btn-outline font-semibold"
           >
             Export my data

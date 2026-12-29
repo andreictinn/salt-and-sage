@@ -283,16 +283,20 @@ export function extractOutboxSyncPayload(
   recipes: Array<RecipeContractV1 | SyncRecipe>;
   cookLogs: CookLogEntry[];
   sentIds: string[];
+  /** Changes to hand-typed shopping extras, which stay on this device: the server doesn't store them. */
+  deviceOnlyIds: string[];
 } {
   const current = new Map(householdRecipes.map((r) => [r.contract.id, r]));
   const latestByIngredient = new Map<string, ShopItemStatus>();
   const recipesById = new Map<string, RecipeContractV1 | SyncRecipe>();
   const logsById = new Map<string, CookLogEntry>();
   const sentIds: string[] = [];
+  const deviceOnlyIds: string[] = [];
 
   for (const m of mutations) {
     if (m.entity === "shopping_status") {
       const parsed = parseJson<{ cofidId: string; nextStatus: ShopItemStatus }>(m.payloadJson);
+      if (parsed && Object.keys(parsed).some((k) => k.startsWith("customExtra"))) deviceOnlyIds.push(m.id);
       if (!parsed?.cofidId || !parsed.nextStatus) continue;
       latestByIngredient.set(parsed.cofidId, parsed.nextStatus);
       sentIds.push(m.id);
@@ -318,5 +322,6 @@ export function extractOutboxSyncPayload(
     recipes: Array.from(recipesById.values()),
     cookLogs: Array.from(logsById.values()),
     sentIds,
+    deviceOnlyIds,
   };
 }

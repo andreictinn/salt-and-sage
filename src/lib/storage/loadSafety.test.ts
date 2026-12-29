@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { SEED_HOUSEHOLD_RECIPES } from "../../data/seedRecipes";
-import { buildBackupFromStorage, parseBackup } from "./backup";
+import { buildBackupFromStorage, importBackup, parseBackup } from "./backup";
 import {
   type KvStore,
   type PersistedHouseholdState,
   loadPersistedHouseholdState,
   readLastGoodCopy,
+  readSetAside,
   restoreLastGoodCopy,
   saveLastGoodCopy,
   savePersistedHouseholdState,
+  storeSetAside,
 } from "./localDb";
 
 type Row = { key: string; valueJson: string; updatedAt: number };
@@ -119,6 +121,26 @@ describe("Backup file", () => {
   it("still exports data the app can't read", async () => {
     const store = memoryStore([{ key: "household_state_v2", valueJson: "{bad", updatedAt: 1 }]);
     expect(await buildBackupFromStorage(store, async () => [])).toContain("{bad");
+  });
+
+  it("contains the newest meal even when saving is failing", async () => {
+    const meal = { id: "log_9", recipeId: "r" } as PersistedHouseholdState["cookLogs"][number];
+    const live = { ...STATE, cookLogs: [meal] };
+    expect(await savePersistedHouseholdState(live, brokenStore)).toBe(false);
+    const parsed = parseBackup(await buildBackupFromStorage(brokenStore, async () => [], live));
+    expect(parsed).toMatchObject({ ok: true, mealCount: 1 });
+  });
+
+  it("brings set-aside items back on import", async () => {
+    const setAside = [{ kind: "recipe" as const, label: "Broken Stew", reason: "x", raw: { a: 1 } }];
+    const from = memoryStore();
+    await savePersistedHouseholdState(STATE, from);
+    await storeSetAside(setAside, from);
+    const parsed = parseBackup(await buildBackupFromStorage(from, async () => []));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const to = memoryStore();
+    expect(await importBackup(parsed, to)).toBe(true);
+    expect(await readSetAside(to)).toEqual(setAside);
   });
 
   it("refuses files that aren't a Salt & Sage backup", () => {

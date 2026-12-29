@@ -51,6 +51,14 @@ describe("Outbox sync payload", () => {
     expect(payload.sentIds).toEqual(["m1"]);
   });
 
+  it("recognises hand-typed extras, which the server doesn't store", () => {
+    const queued = [
+      mutation("m1", "shopping_status", { customExtraAdded: { id: "x" } }),
+      mutation("m2", "shopping_status", { customExtraId: "x", nextStatus: "need" }),
+    ];
+    expect(extractOutboxSyncPayload(queued)).toMatchObject({ sentIds: [], deviceOnlyIds: ["m1", "m2"] });
+  });
+
   it("counts every tick of one item as sent, using the latest", () => {
     const payload = extractOutboxSyncPayload(
       [

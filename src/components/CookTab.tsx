@@ -167,10 +167,11 @@ export function CookTab({
             supermarket={supermarket}
           />
           <LeftoversCard
-            key={`${recipeId}_${leftoverPortions}`}
+            key={`${recentLog?.id ?? recipeId}_${leftoverPortions}`}
             recipe={activeCookRecord.contract}
             portions={leftoverPortions}
             cookedAt={recentLog?.cookedAt ?? null}
+            logId={recentLog?.id ?? null}
           />
         </div>
 
