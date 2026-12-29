@@ -5,7 +5,7 @@ All notable changes to **Salt & Sage** follow [Keep a Changelog](https://keepach
 ## [Unreleased]
 ### Added
 - **Backup:** export everything on the device to a file and import it back (never includes the sync token). The last good copy of saved data is kept and can be restored.
-- **Leftovers plan:** after cooking, shows what to eat by when and what to freeze that day, following UK food-safety guidance (48 hours; 24 for cooked rice). Works for recipes already saved.
+- **Leftovers plan:** after cooking, shows what to eat by when and what to freeze that day, following UK food-safety guidance (48 hours; 24 for cooked rice). Works for recipes already saved. You can set when a meal was cooked, so logging it late doesn't extend the dates.
 - **Import review:** clipped recipes use the site's own recipe data when it has any, and nothing is saved until you've seen what was swapped, left out or missed.
 - **Nutrition:** fibre, saturated fat and salt per portion for each person, NHS daily figures for reference, and at most one fibre idea per recipe.
 - **Kitchen timers:** several labelled timers at once, each with its own alert. They survive the app closing.

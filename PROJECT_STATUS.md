@@ -10,7 +10,7 @@
   - Food checks use each ingredient's vegan label, catch more seafood names, and accept the hob, oven, microwave and wok.
   - Weekly loop: shopping and prep ticks reset, list grouped by aisle, timer survives changing step, Cook Mode fits a phone.
   - Made-up meals, ratings and Garmin card removed, including from old saves and cloud pulls.
-- **Built, not released (branch `feat/stability-and-leftovers`, waiting for Andrei's OK):** protected saved data and backup file, offline meals sync, reliable kitchen timers, supported AI model with time limits, UK-safe leftovers plan, reviewed recipe imports, fibre/salt/saturated fat for each person.
+- **Also shipped 29 Dec (evening, `b4c346a`):** protected saved data and backup file, offline meals sync, reliable kitchen timers, supported AI model with time limits, UK-safe leftovers plan, reviewed recipe imports, fibre/salt/saturated fat for each person. Still to try on the phone: timer alerts while locked, screen staying on, saving a backup file.
 - **Earlier:**
   - Mixed omnivore + vegan Split-Pan engine, deterministic UK CoFID nutrition & 5-supermarket costing (ALDI/Lidl/ASDA/Tesco/M&S).
   - Live Turso two-way sync, Beli-style pairwise rank duels, OWASP-hardened URL clipping, and standalone Android Share-Sheet shell.
