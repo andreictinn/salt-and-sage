@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { AddRecipeModal } from "./components/AddRecipeModal";
 import { CookTab } from "./components/CookTab";
 import { CookbookTab } from "./components/CookbookTab";
+import { ImportReview } from "./components/ImportReview";
 import { LeftoversCard } from "./components/LeftoversCard";
 import { PairwiseDuelModal } from "./components/PairwiseDuelModal";
 import { PitchTab } from "./components/PitchTab";
@@ -12,6 +13,7 @@ import { StatsTab } from "./components/StatsTab";
 import { StorageRecovery } from "./components/StorageRecovery";
 import { TimerBar } from "./components/TimerBar";
 import type { DinersMode, RecipeContractV1 } from "./contracts/recipe.v1";
+import type { RecipeImport } from "./contracts/recipeImport.v1";
 import { UK_COFID_CATALOG } from "./data/cofidUkCatalog";
 import { type HouseholdRecipeRecord, SEED_HOUSEHOLD_RECIPES } from "./data/seedRecipes";
 import {
@@ -303,6 +305,10 @@ export function App() {
     open: boolean;
     replaceSlotIndex: number | null;
   }>({ open: false, replaceSlotIndex: null });
+  const [importDraft, setImportDraft] = useState<{
+    imported: RecipeImport;
+    replaceSlotIndex: number | null;
+  } | null>(null);
   const [sharedClip, setSharedClip] = useState<SharedRecipePayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -439,6 +445,10 @@ export function App() {
       setActiveTab("pitch");
     });
     const unsubBack = subscribeNativeBackButton(() => {
+      if (importDraft) {
+        setImportDraft(null);
+        return true;
+      }
       if (addRecipeModalState.open) {
         setAddRecipeModalState({ open: false, replaceSlotIndex: null });
         return true;
@@ -465,7 +475,7 @@ export function App() {
       unsubShare();
       unsubBack();
     };
-  }, [addRecipeModalState.open, duelSession, ratingModalRecipeId, customiserOpen, activeTab]);
+  }, [importDraft, addRecipeModalState.open, duelSession, ratingModalRecipeId, customiserOpen, activeTab]);
 
   const kitchen = useKitchenTimers(notify);
 
@@ -740,14 +750,7 @@ export function App() {
       if (res.mode === "sandbox") setActiveTab("settings");
       return res.message;
     }
-    const record = commitRecipeToHousehold(res.data.recipe, replaceSlotIndex);
-    setSharedClip(null);
-    setAddRecipeModalState({ open: false, replaceSlotIndex: null });
-    notify(
-      replaceSlotIndex !== null
-        ? `🔄 Replaced Slot #${replaceSlotIndex + 1} with "${record.contract.title}"!`
-        : `✂️ Clipped "${record.contract.title}" via Edge AI & Poka-Yoke verified!`,
-    );
+    setImportDraft({ imported: res.data, replaceSlotIndex });
     return null;
   };
 
@@ -766,14 +769,17 @@ export function App() {
       notify(res.message);
       return res.message;
     }
-    const record = commitRecipeToHousehold(res.data.recipe, params.replaceSlotIndex);
-    setAddRecipeModalState({ open: false, replaceSlotIndex: null });
-    notify(
-      params.replaceSlotIndex !== null
-        ? `🔄 Replaced Slot #${params.replaceSlotIndex + 1} with "${record.contract.title}"!`
-        : `✂️ Imported "${record.contract.title}" & added to Weekly Lineup!`,
-    );
+    setImportDraft({ imported: res.data, replaceSlotIndex: params.replaceSlotIndex });
     return null;
+  };
+
+  const saveImportedRecipe = async () => {
+    if (!importDraft) return;
+    const { imported, replaceSlotIndex } = importDraft;
+    setImportDraft(null);
+    setSharedClip(null);
+    await handleSaveManualRecipe(imported.recipe, replaceSlotIndex);
+    if (!isOfflineNow() && edgeArmed) await sendOutboxRef.current();
   };
 
   const handleGenerateFreshDish = async (overrides?: {
@@ -1132,7 +1138,7 @@ export function App() {
       const queued = await enqueueOfflineMutation("cook_log", newLog);
       setOutboxCount((c) => Math.max(queued, c + 1));
     }
-    notify(`🎉 Logged "${rec.contract.title}"! Your leftovers plan is on the Pitch and Cook tabs.`);
+    notify(`🎉 Logged "${rec.contract.title}"! Your leftovers plan is on the Studio and Cook tabs.`);
     startPairwiseDuelForRecipe(rec.contract.id, ratingTier, updatedAfterLog);
   };
 
@@ -1771,6 +1777,20 @@ export function App() {
             }
             onClipRawText={handleClipRawText}
             onSaveManualRecipe={handleSaveManualRecipe}
+          />
+        )}
+
+        {importDraft && (
+          <ImportReview
+            imported={importDraft.imported}
+            replacingTitle={
+              importDraft.replaceSlotIndex !== null
+                ? (recipes.find((r) => r.contract.id === lineup[importDraft.replaceSlotIndex ?? -1]?.recipeId)
+                    ?.contract.title ?? null)
+                : null
+            }
+            onSave={() => void saveImportedRecipe()}
+            onDiscard={() => setImportDraft(null)}
           />
         )}
 

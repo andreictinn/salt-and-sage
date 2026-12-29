@@ -348,7 +348,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
       batchKeepSeparateNote:
         "Keep pink lime-pickled onions, coriander, Greek yoghurt (Andrei) & plant yoghurt (Partner) cold.",
       reheatInstructions:
-        "Microwave rice, beans & protein 90s (800W); spoon cold toppings over top. Check it is steaming hot all the way through.",
+        "Microwave rice, beans & protein 90s (800W) until steaming hot all the way through; spoon cold toppings over top.",
       prepTimeMins: 28,
       defaultPortions: 4,
       equipment: ["air_fryer", "rice_cooker"],
@@ -640,7 +640,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
       freezerFriendly: true,
       batchKeepSeparateNote: "Pack spring onions, coriander, peanuts & lime wedges dry.",
       reheatInstructions:
-        "Microwave base 2 mins (800W); scatter crisp toppings cold. Check it is steaming hot all the way through.",
+        "Microwave base 2 mins (800W) until steaming hot all the way through; scatter crisp toppings cold.",
       prepTimeMins: 24,
       defaultPortions: 4,
       equipment: ["rice_cooker", "cast_iron"],
@@ -786,7 +786,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
       freezerFriendly: true,
       batchKeepSeparateNote: "Pack lemon-tahini swirl & fresh coriander separately.",
       reheatInstructions:
-        "Microwave stew 2 mins (800W); drizzle cold lemon tahini. Check it is steaming hot all the way through.",
+        "Microwave stew 2 mins (800W) until steaming hot all the way through; drizzle cold lemon tahini.",
       prepTimeMins: 22,
       defaultPortions: 4,
       equipment: ["air_fryer"],

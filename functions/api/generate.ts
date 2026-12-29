@@ -5,6 +5,7 @@ import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from
 import { GENERATE_RECIPE_PROMPT_MD, HOUSEHOLD_PROFILE_MD } from "../../src/generated/prompts";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
 import { describeAiFailure } from "../../src/lib/ai/failures";
+import { withNewId } from "../../src/lib/recipes/importReport";
 import { HOUSEHOLD_OWNED_EQUIPMENT } from "../../src/lib/validators/recipeGate";
 import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
 import { BodyError, readJsonBody } from "./_body";
@@ -56,7 +57,7 @@ export async function onRequestPost(context: {
       cooldownTitles = await getCooldownTitlesSince(db, thirtyDaysAgoMs);
     }
 
-    const recipe = await generateValidatedRecipe({
+    const draft = await generateValidatedRecipe({
       config: { provider, apiKey },
       systemInstructionMarkdown: `${GENERATE_RECIPE_PROMPT_MD}\n\n---\n\n${HOUSEHOLD_PROFILE_MD}`,
       userPayloadJson: JSON.stringify({
@@ -73,6 +74,7 @@ export async function onRequestPost(context: {
       },
     });
 
+    const recipe = withNewId(draft);
     if (db) {
       await upsertValidatedRecipe(db, recipe);
     }

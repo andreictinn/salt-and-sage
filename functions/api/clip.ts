@@ -1,9 +1,13 @@
 import recipeJsonSchema from "../../schemas/recipe.v1.json";
+import { RecipeContractV1Schema } from "../../src/contracts/recipe.v1";
+import type { RecipeImport } from "../../src/contracts/recipeImport.v1";
 import { UK_COFID_CATALOG } from "../../src/data/cofidUkCatalog";
-import { createTursoClient, getCooldownTitlesSince, upsertValidatedRecipe } from "../../src/db/client";
+import { createTursoClient, getCooldownTitlesSince } from "../../src/db/client";
 import { CLIP_RECIPE_PROMPT_MD, HOUSEHOLD_PROFILE_MD } from "../../src/generated/prompts";
 import { type SupportedProvider, generateValidatedRecipe } from "../../src/lib/ai/client";
 import { describeAiFailure } from "../../src/lib/ai/failures";
+import { buildImportReport, withImportNotes, withNewId } from "../../src/lib/recipes/importReport";
+import { extractStructuredRecipe, structuredRecipeToText } from "../../src/lib/recipes/structuredRecipe";
 import {
   HOUSEHOLD_OWNED_EQUIPMENT,
   wrapUntrustedRecipeWebContent,
@@ -18,6 +22,8 @@ interface ClipRequestBody {
   provider?: SupportedProvider;
 }
 
+/** Recipe data often sits near the end of a long page. */
+const MAX_RECIPE_DATA_CHARS = 2_000_000;
 const MAX_FETCH_CHARS = 250_000;
 const PAGE_TIMEOUT_MS = 12_000;
 
@@ -95,6 +101,7 @@ export async function onRequestPost(context: {
     }
 
     let safeDelimitedPayload: string;
+    let sourceIngredients: string[] | null = null;
     if (trimmedUrl) {
       const upstream = await fetch(trimmedUrl, {
         headers: { "User-Agent": "SaltAndSageRecipeClipper/1.0" },
@@ -114,8 +121,17 @@ export async function onRequestPost(context: {
         );
       }
 
-      const rawHtml = (await upstream.text()).slice(0, MAX_FETCH_CHARS);
-      safeDelimitedPayload = wrapUntrustedRecipeWebContent(rawHtml, 8000);
+      const rawHtml = await upstream.text();
+      const structured = extractStructuredRecipe(rawHtml.slice(0, MAX_RECIPE_DATA_CHARS));
+      const pageHtml = rawHtml.slice(0, MAX_FETCH_CHARS);
+      sourceIngredients = structured?.ingredients ?? null;
+      // Some sites publish the ingredients without the method, so the page text fills that gap
+      const source = !structured
+        ? pageHtml
+        : structured.steps.length > 0
+          ? structuredRecipeToText(structured)
+          : `${structuredRecipeToText(structured)}\nPage text: ${pageHtml}`;
+      safeDelimitedPayload = wrapUntrustedRecipeWebContent(source, 8000);
     } else {
       safeDelimitedPayload = wrapUntrustedRecipeWebContent(trimmedRawText, 8000);
     }
@@ -133,7 +149,7 @@ export async function onRequestPost(context: {
       cooldownTitles = await getCooldownTitlesSince(db, thirtyDaysAgoMs);
     }
 
-    const recipe = await generateValidatedRecipe({
+    const draft = await generateValidatedRecipe({
       config: { provider, apiKey },
       systemInstructionMarkdown: `${CLIP_RECIPE_PROMPT_MD}\n\n---\n\n${HOUSEHOLD_PROFILE_MD}`,
       userPayloadJson: JSON.stringify({
@@ -142,7 +158,7 @@ export async function onRequestPost(context: {
         availableCofidIds: Object.keys(UK_COFID_CATALOG),
         untrustedWebPayload: safeDelimitedPayload,
       }),
-      recipeJsonSchema: recipeJsonSchema as Record<string, unknown>,
+      recipeJsonSchema: withImportNotes(recipeJsonSchema as Record<string, unknown>),
       gateContext: {
         catalog: UK_COFID_CATALOG,
         ownedEquipment: HOUSEHOLD_OWNED_EQUIPMENT,
@@ -150,11 +166,15 @@ export async function onRequestPost(context: {
       },
     });
 
-    if (db) {
-      await upsertValidatedRecipe(db, recipe);
-    }
-
-    return withCors(Response.json({ recipe }), context.request);
+    // Nothing is saved here: the cook checks the recipe first, and the app syncs it once they keep it
+    const recipe = withNewId(RecipeContractV1Schema.parse(draft));
+    if (trimmedUrl) recipe.sourceUrl = trimmedUrl;
+    const result: RecipeImport = {
+      recipe,
+      ingredients: buildImportReport(draft, recipe, sourceIngredients),
+      fromRecipeData: sourceIngredients !== null,
+    };
+    return withCors(Response.json(result), context.request);
   } catch (err) {
     if (err instanceof BodyError) {
       return withCors(Response.json({ error: err.message }, { status: err.status }), context.request);

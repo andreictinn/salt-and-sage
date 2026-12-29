@@ -1,4 +1,5 @@
 import type { DinersMode, RecipeContractV1 } from "../../contracts/recipe.v1";
+import type { RecipeImport } from "../../contracts/recipeImport.v1";
 import type { HouseholdRecipeRecord } from "../../data/seedRecipes";
 import type { PulledHouseholdSnapshot } from "../../db/client";
 import { isTimeout } from "../ai/failures";
@@ -178,12 +179,12 @@ export async function clipRecipeViaEdge(
   config: EdgeConnectionConfig,
   params: { url?: string; rawText?: string; dinersMode: DinersMode },
   fetchImpl?: typeof fetch,
-): Promise<EdgeResult<{ recipe: RecipeContractV1 }>> {
-  return requestEdgeJson<{ recipe: RecipeContractV1 }>(
+): Promise<EdgeResult<RecipeImport>> {
+  return requestEdgeJson<RecipeImport>(
     config,
     "POST",
     "/api/clip",
-    hasRecipe,
+    (json) => hasRecipe(json) && Array.isArray(json.ingredients),
     {
       ...(params.url ? { url: params.url } : {}),
       ...(params.rawText ? { rawText: params.rawText } : {}),
