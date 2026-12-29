@@ -33,3 +33,9 @@ Once Node.js LTS is active on the machine, run and pass all checks before declar
 - Public GitHub Repo (`andreictinn/salt-and-sage`) built to Staff/Portfolio review standards with strict zero-secret hygiene (`.env.example` only; household API endpoints gated by `HOUSEHOLD_SYNC_TOKEN`; safe local Demo Mode when unauthenticated) and deployed to Cloudflare Pages (£0/mo).
 - Use Conventional Commits (`feat(shop): ...`, `fix(cook): ...`, `config(prompts): ...`); direct commits to `main` are fine for small solo tweaks while CI runs on every push.
 - Record stack, schema, or hosting changes in a <= 25-line ADR under `docs/adr/`.
+
+## 6. Session Close-Out Protocol (Handoff to Syl)
+When Andrei says **"close out the session"** (or similar wrap-up cue):
+1. Update `PROJECT_STATUS.md` (keep ≤20 lines: current stage/version, last shipped, active blockers, next smallest action, and `Last Updated` date)—this serves as the live dispatch read by Syl (`../Syl`).
+2. Verify quality gates pass, then stage, commit (Conventional Commit), and push changes to GitHub.
+3. Output a short, scannable **Session Summary** (what shipped, commit hash/push status, and next smallest action).
