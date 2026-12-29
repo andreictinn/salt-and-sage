@@ -28,6 +28,11 @@ export function CookbookTab({ recipes, onStartPairwiseDuel, onOpenAddRecipe }: C
         </button>
       </div>
       <div className="space-y-2">
+        {sortRankedRecipes(recipes).length === 0 && (
+          <div className="ks-subcard p-4 text-xs ks-muted text-center">
+            Nothing ranked yet. Cook a meal, then tap <strong>✓ Cooked</strong> to rate it.
+          </div>
+        )}
         {sortRankedRecipes(recipes).map((r, i) => (
           <div
             key={r.contract.id}

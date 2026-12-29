@@ -14,9 +14,6 @@ export interface HouseholdRecipeRecord {
   lastFeel: string | null;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const SEED_BOOT_MS = Date.now();
-
 /**
  * Validated Household Seed Library (100% Poka-Yoke verified in unit tests).
  * Covers:
@@ -169,14 +166,14 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     },
     bannerGradient: "linear-gradient(135deg, #be123c, #d97706)",
     flavorVector: { heat: 3, acid: 4, umami: 4, richness: 3, crunch: 4 },
-    saved: true,
-    tier: "S",
-    partnerVerdict: "both_loved",
-    rankOrder: 2,
-    timesCooked: 2,
-    lastCookedAt: SEED_BOOT_MS - 38 * DAY_MS,
-    tweaks: ["Tearing tofu into craggy chunks makes it super crispy"],
-    lastFeel: "Energised & Sharp",
+    saved: false,
+    tier: null,
+    partnerVerdict: null,
+    rankOrder: null,
+    timesCooked: 0,
+    lastCookedAt: null,
+    tweaks: [],
+    lastFeel: null,
   },
   {
     contract: {
@@ -323,14 +320,14 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     },
     bannerGradient: "linear-gradient(135deg, #15803d, #dc2626)",
     flavorVector: { heat: 4, acid: 4, umami: 5, richness: 2, crunch: 5 },
-    saved: true,
-    tier: "S",
-    partnerVerdict: "both_loved",
-    rankOrder: 1,
-    timesCooked: 3,
-    lastCookedAt: SEED_BOOT_MS - 44 * DAY_MS,
-    tweaks: ["Crumbling tofu like mince gives unreal texture for both of us"],
-    lastFeel: "Energised & Sharp",
+    saved: false,
+    tier: null,
+    partnerVerdict: null,
+    rankOrder: null,
+    timesCooked: 0,
+    lastCookedAt: null,
+    tweaks: [],
+    lastFeel: null,
   },
   {
     contract: {
@@ -616,7 +613,7 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     flavorVector: { heat: 4, acid: 4, umami: 5, richness: 4, crunch: 2 },
     saved: false,
     tier: null,
-    partnerVerdict: "solo_only",
+    partnerVerdict: null,
     rankOrder: null,
     timesCooked: 0,
     lastCookedAt: null,
@@ -760,14 +757,14 @@ export const SEED_HOUSEHOLD_RECIPES: readonly HouseholdRecipeRecord[] = [
     },
     bannerGradient: "linear-gradient(135deg, #9a3412, #dc2626)",
     flavorVector: { heat: 4, acid: 4, umami: 5, richness: 2, crunch: 4 },
-    saved: true,
-    tier: "A",
-    partnerVerdict: "solo_only",
-    rankOrder: 3,
-    timesCooked: 4,
-    lastCookedAt: SEED_BOOT_MS - 9 * DAY_MS, // Inside 30-day cooldown!
-    tweaks: ["Make 1.5x sauce next time"],
-    lastFeel: "Properly Filling (4h+)",
+    saved: false,
+    tier: null,
+    partnerVerdict: null,
+    rankOrder: null,
+    timesCooked: 0,
+    lastCookedAt: null,
+    tweaks: [],
+    lastFeel: null,
   },
   {
     contract: {

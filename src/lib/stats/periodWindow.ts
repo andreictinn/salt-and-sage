@@ -44,6 +44,17 @@ export function filterLogsByPeriod<T extends { cookedAt?: number; daysAgo?: numb
   });
 }
 
+/** Label for when a meal was cooked, worked out from its date so it never goes stale. */
+export function getCookedLabel(cookedAt: number, nowMs: number = Date.now()): string {
+  const startOfDay = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  // Rounding absorbs the 23 and 25 hour days when the clocks change
+  const days = Math.round((startOfDay(nowMs) - startOfDay(cookedAt)) / DAY_MS);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
+  return new Date(cookedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
 /**
  * Human-readable label for the stepped stats period header.
  */

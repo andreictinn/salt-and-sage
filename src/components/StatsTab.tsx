@@ -1,6 +1,6 @@
 import type { HouseholdRecipeRecord } from "../data/seedRecipes";
 import { UK_SUPERMARKETS } from "../lib/costing/uk-supermarkets";
-import type { StatsHorizon } from "../lib/stats/periodWindow";
+import { type StatsHorizon, getCookedLabel } from "../lib/stats/periodWindow";
 import type { CookLogEntry } from "../lib/storage/localDb";
 
 export interface StatsSummaryView {
@@ -142,8 +142,8 @@ export function StatsTab({
                       {rec?.contract.heroEmoji ?? "🍲"} {rec?.contract.title ?? log.recipeId}
                     </div>
                     <div className="ks-muted">
-                      {log.dateLabel} · {log.portions} portions · {UK_SUPERMARKETS[log.supermarket].label} ·{" "}
-                      {log.feel}
+                      {getCookedLabel(log.cookedAt)} · {log.portions} portions ·{" "}
+                      {UK_SUPERMARKETS[log.supermarket].label} · {log.feel}
                     </div>
                   </div>
                   <span className="font-mono font-bold px-2.5 py-1 rounded-lg ks-card">

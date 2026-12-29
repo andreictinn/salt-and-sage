@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterLogsByPeriod, getPeriodBounds, getPeriodRangeLabel } from "./periodWindow";
+import { filterLogsByPeriod, getCookedLabel, getPeriodBounds, getPeriodRangeLabel } from "./periodWindow";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FIXED_NOW = 1_780_000_000_000;
@@ -40,5 +40,17 @@ describe("Stats Period Stepping (◀ Older / Newer ▶)", () => {
     expect(filterLogsByPeriod(SAMPLE_LOGS, "totals", 5, FIXED_NOW).length).toBe(4);
     expect(getPeriodBounds("totals", 2)).toBeNull();
     expect(getPeriodBounds("day", -3)).toEqual({ minDaysAgo: 0, maxDaysAgo: 0 });
+  });
+});
+
+describe("getCookedLabel", () => {
+  const now = new Date(2026, 11, 29, 9, 0).getTime();
+  it.each([
+    ["Today", new Date(2026, 11, 29, 0, 5)],
+    ["Yesterday", new Date(2026, 11, 28, 23, 55)],
+    ["6 days ago", new Date(2026, 11, 23, 12, 0)],
+    ["22 Dec 2026", new Date(2026, 11, 22, 12, 0)],
+  ])("shows %s by calendar day", (label, cooked) => {
+    expect(getCookedLabel(cooked.getTime(), now)).toBe(label);
   });
 });

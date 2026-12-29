@@ -6,6 +6,8 @@ All notable changes to **Salt & Sage** follow [Keep a Changelog](https://keepach
 ### Fixed
 - **Weekly loop:** adding a recipe to the week clears its old shopping and prep ticks, and `🧺 Start a new shop` clears the rest while keeping cupboard staples. Finishing a meal clears its prep ticks.
 - **Kitchen timer:** keeps running and stays visible when you move to another step or recipe.
+- **Sample data:** made-up cooked meals, ratings and the Garmin preview card are gone, and are removed from data already saved on a device or pulled from Turso. Real meals and ratings are kept.
+- **Meal dates:** logged meals show when they were cooked instead of always "Today".
 - **Phone layout:** Cook Mode no longer scrolls sideways, and the shopping list is grouped by aisle in walking order.
 - **Food checks (`src/lib/validators/recipeGate.ts`):** vegan rules now use the catalogue's `isVegan` label (eggs were passing as vegan), cover the vegan half of Split-Pan recipes, and read the prep and steps of 100% vegan recipes. The seafood ban catches plurals and more species.
 - **Equipment:** recipes using the hob, fan oven, microwave or wok are no longer rejected.

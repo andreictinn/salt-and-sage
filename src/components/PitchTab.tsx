@@ -83,7 +83,7 @@ export function PitchTab({
   return (
     <section className="space-y-4">
       {pinnedWidgets.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {pinnedWidgets.includes("streak_plants") && (
             <div className="ks-card p-3.5 space-y-1">
               <div className="text-xs font-bold">🌱 30-Plants &amp; Streak</div>
@@ -115,17 +115,10 @@ export function PitchTab({
                 </>
               ) : (
                 <>
-                  <div className="text-sm font-bold">All S-Tier dishes fresh!</div>
+                  <div className="text-sm font-bold">Nothing due a comeback yet</div>
                   <div className="text-xs ks-muted">Cook &amp; rate more meals to build history</div>
                 </>
               )}
-            </div>
-          )}
-          {pinnedWidgets.includes("garmin_preview") && (
-            <div className="ks-card p-3.5 space-y-1">
-              <div className="text-xs font-bold">⌚ Fenix 8 + Mood (Phase 3 Ready)</div>
-              <div className="text-xs font-semibold">Trail Run (-780 kcal) · Body Battery 64</div>
-              <div className="text-xs ks-muted">Suggesting high-protein Split-Pan recovery bowls</div>
             </div>
           )}
         </div>

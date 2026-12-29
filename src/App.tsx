@@ -64,6 +64,7 @@ import {
   readOfflineOutbox,
   savePersistedHouseholdState,
 } from "./lib/storage/localDb";
+import { removeSampleLogs, removeSampleRatings } from "./lib/storage/sampleData";
 import { getDietaryErrors } from "./lib/validators/recipeGate";
 
 type ActiveTab = "pitch" | "shop" | "cook" | "cookbook" | "stats" | "settings";
@@ -109,7 +110,7 @@ const DEFAULT_CUSTOM_EXTRAS: CustomShopExtra[] = [
   },
 ];
 
-const DEFAULT_PINNED_WIDGETS = ["streak_plants", "budget_pulse", "comeback_gem", "garmin_preview"];
+const DEFAULT_PINNED_WIDGETS = ["streak_plants", "budget_pulse", "comeback_gem"];
 
 const STUDIO_THEMES: ReadonlyArray<{
   id: StudioThemeId;
@@ -165,11 +166,7 @@ const HOME_WIDGETS = [
   { id: "streak_plants", label: "🌱 30-Plants & Prep Streak" },
   { id: "budget_pulse", label: "💷 Supermarket Till Pulse" },
   { id: "comeback_gem", label: "🔁 >30d Comeback Gem" },
-  { id: "garmin_preview", label: "⌚ Fenix 8 + Mood Bridge" },
 ] as const;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const BOOT_NOW_MS = Date.now();
 
 /** Names saved recipes that break the current food rules, so syncing flags them instead of hiding them. */
 function describeDietaryProblems(contracts: readonly RecipeContractV1[]): string {
@@ -181,44 +178,10 @@ function describeDietaryProblems(contracts: readonly RecipeContractV1[]): string
     : "";
 }
 
-const INITIAL_LOGS: CookLogEntry[] = [
-  {
-    id: "log_1",
-    recipeId: "r_vegan_gochujang_udon",
-    cookedAt: BOOT_NOW_MS - 3600_000,
-    dateLabel: "Today · Shared Dinner",
-    portions: 4,
-    dinersMode: "partner_vegan",
-    supermarket: "ASDA",
-    portionGbp: 1.52,
-    partnerVerdict: "both_loved",
-    feel: "Energised & Sharp",
-  },
-  {
-    id: "log_2",
-    recipeId: "r_solo_gochujang_beef",
-    cookedAt: BOOT_NOW_MS - 9 * DAY_MS,
-    dateLabel: "9d ago · Andrei Work Prep",
-    portions: 4,
-    dinersMode: "just_me",
-    supermarket: "ALDI",
-    portionGbp: 1.48,
-    partnerVerdict: "solo_only",
-    feel: "Properly Filling (4h+)",
-  },
-  {
-    id: "log_3",
-    recipeId: "r_split_harissa",
-    cookedAt: BOOT_NOW_MS - 38 * DAY_MS,
-    dateLabel: "Last Month · Sunday Split-Pan",
-    portions: 4,
-    dinersMode: "both_of_us",
-    supermarket: "ASDA",
-    portionGbp: 1.69,
-    partnerVerdict: "both_loved",
-    feel: "Energised & Sharp",
-  },
-];
+/** Drops widgets that no longer exist from saved preferences. */
+function keepKnownWidgets(ids: readonly string[]): string[] {
+  return ids.filter((id) => HOME_WIDGETS.some((w) => w.id === id));
+}
 
 const UI_STORAGE_KEY = "salt_and_sage_studio_v1";
 const EDGE_STORAGE_KEY = "salt_and_sage_edge_v1";
@@ -307,7 +270,7 @@ export function App() {
   // The timer belongs to the step it was started on, so it survives moving between steps and recipes
   const [timerOwner, setTimerOwner] = useState<{ recipeId: string; stepIndex: number } | null>(null);
 
-  const [cookLogs, setCookLogs] = useState<CookLogEntry[]>(INITIAL_LOGS);
+  const [cookLogs, setCookLogs] = useState<CookLogEntry[]>([]);
   const [statsHorizon, setStatsHorizon] = useState<StatsHorizon>("month");
   const [statsPeriodOffset, setStatsPeriodOffset] = useState(0);
 
@@ -334,10 +297,15 @@ export function App() {
       if (cancelled) return;
       if (persisted) {
         if (persisted.recipes) {
-          setRecipes(mergeSeedRecipes(persisted.recipes, SEED_HOUSEHOLD_RECIPES));
+          setRecipes(
+            removeSampleRatings(
+              mergeSeedRecipes(persisted.recipes, SEED_HOUSEHOLD_RECIPES),
+              persisted.cookLogs ?? [],
+            ),
+          );
         }
         if (persisted.lineup) setLineup(persisted.lineup);
-        if (persisted.cookLogs) setCookLogs(persisted.cookLogs);
+        if (persisted.cookLogs) setCookLogs(removeSampleLogs(persisted.cookLogs));
         if (persisted.shopStatus) setShopStatus(persisted.shopStatus);
         if (persisted.customShopExtras) setCustomShopExtras(persisted.customShopExtras);
         if (persisted.miseChecked) setMiseChecked(persisted.miseChecked);
@@ -350,7 +318,7 @@ export function App() {
           if (p.chefAvatar) setChefAvatar(p.chefAvatar);
           if (p.cardDensity) setCardDensity(p.cardDensity);
           if (p.supermarket) setSupermarket(p.supermarket);
-          if (p.pinnedWidgets) setPinnedWidgets(p.pinnedWidgets);
+          if (p.pinnedWidgets) setPinnedWidgets(keepKnownWidgets(p.pinnedWidgets));
         }
       }
       if (pendingOutbox > 0) setOutboxCount(pendingOutbox);
@@ -902,6 +870,8 @@ export function App() {
     }
 
     const pulled = res.data;
+    const pulledLogs = removeSampleLogs(pulled.cookLogs);
+    const knownLogs = Array.from(new Map([...cookLogs, ...pulledLogs].map((l) => [l.id, l])).values());
     if (pulled.recipes.length > 0) {
       setRecipes((prev) => {
         const byId = new Map(prev.map((r) => [r.contract.id, r]));
@@ -921,7 +891,7 @@ export function App() {
             lastFeel: remote.lastFeel,
           });
         }
-        return Array.from(byId.values());
+        return removeSampleRatings(Array.from(byId.values()), knownLogs);
       });
     }
 
@@ -935,10 +905,10 @@ export function App() {
       });
     }
 
-    if (pulled.cookLogs.length > 0) {
+    if (pulledLogs.length > 0) {
       setCookLogs((prev) => {
         const byId = new Map(prev.map((l) => [l.id, l]));
-        for (const log of pulled.cookLogs) {
+        for (const log of pulledLogs) {
           byId.set(log.id, log);
         }
         return Array.from(byId.values()).sort((a, b) => b.cookedAt - a.cookedAt);
@@ -952,10 +922,10 @@ export function App() {
       if (p.chefAvatar) setChefAvatar(p.chefAvatar);
       if (p.cardDensity) setCardDensity(p.cardDensity);
       if (p.supermarket) setSupermarket(p.supermarket);
-      if (p.pinnedWidgets) setPinnedWidgets(p.pinnedWidgets);
+      if (p.pinnedWidgets) setPinnedWidgets(keepKnownWidgets(p.pinnedWidgets));
     }
 
-    const summary = `⬇️ Pulled ${pulled.recipes.length} recipes & ${pulled.cookLogs.length} logs from Turso!`;
+    const summary = `⬇️ Pulled ${pulled.recipes.length} recipes & ${pulledLogs.length} logs from Turso!`;
     const dietaryWarning = describeDietaryProblems(pulled.recipes.map((r) => r.contract));
     setEdgeSyncFeedback({ tone: dietaryWarning ? "err" : "ok", text: summary + dietaryWarning });
     notify(summary);
@@ -996,7 +966,7 @@ export function App() {
     await clearOfflineOutbox();
     setRecipes([...SEED_HOUSEHOLD_RECIPES]);
     setLineup(DEFAULT_LINEUP);
-    setCookLogs(INITIAL_LOGS);
+    setCookLogs([]);
     setShopStatus(DEFAULT_SHOP_STATUS);
     setCustomShopExtras(DEFAULT_CUSTOM_EXTRAS);
     setMiseChecked({});
@@ -1125,7 +1095,7 @@ export function App() {
       id: `log_${nowMs}`,
       recipeId: rec.contract.id,
       cookedAt: nowMs,
-      dateLabel: "Today · Just Logged",
+      dateLabel: new Date(nowMs).toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
       portions: loggedPortions,
       dinersMode: rec.contract.dinersMode,
       supermarket,
