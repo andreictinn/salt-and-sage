@@ -11,6 +11,10 @@ import {
 import type { CookLogEntry, ShopItemStatus, StudioPrefs } from "../../src/lib/storage/localDb";
 import { HOUSEHOLD_OWNED_EQUIPMENT, validateRecipePokaYoke } from "../../src/lib/validators/recipeGate";
 import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
+import { BodyError, readJsonBody } from "./_body";
+
+/** Room for several hundred recipes and years of cooked meals. */
+const MAX_SYNC_BYTES = 4_000_000;
 
 interface SyncRecipeInput {
   contract: RecipeContractV1;
@@ -87,7 +91,7 @@ export async function onRequestPost(context: {
       ...(context.env.TURSO_AUTH_TOKEN ? { TURSO_AUTH_TOKEN: context.env.TURSO_AUTH_TOKEN } : {}),
     });
 
-    const body = (await context.request.json()) as SyncPostBody;
+    const body = await readJsonBody<SyncPostBody>(context.request, MAX_SYNC_BYTES);
     const now = Date.now();
 
     if (body.recipes) {
@@ -135,6 +139,9 @@ export async function onRequestPost(context: {
 
     return withCors(Response.json({ ok: true, syncedAt: now }), context.request);
   } catch (err) {
+    if (err instanceof BodyError) {
+      return withCors(Response.json({ error: err.message }, { status: err.status }), context.request);
+    }
     return withCors(
       Response.json(
         { error: err instanceof Error ? err.message : "Failed to sync household state." },

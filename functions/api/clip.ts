@@ -9,6 +9,7 @@ import {
   wrapUntrustedRecipeWebContent,
 } from "../../src/lib/validators/recipeGate";
 import { type EdgeEnv, handleCorsPreflight, verifyHouseholdToken, withCors } from "./_auth";
+import { BodyError, readJsonBody } from "./_body";
 
 interface ClipRequestBody {
   url?: string;
@@ -54,7 +55,7 @@ export async function onRequestPost(context: {
   if (authErr) return withCors(authErr, context.request);
 
   try {
-    const body = (await context.request.json()) as ClipRequestBody;
+    const body = await readJsonBody<ClipRequestBody>(context.request, 256_000);
     const trimmedUrl = body?.url?.trim() ?? "";
     const trimmedRawText = body?.rawText?.trim() ?? "";
 
@@ -155,6 +156,9 @@ export async function onRequestPost(context: {
 
     return withCors(Response.json({ recipe }), context.request);
   } catch (err) {
+    if (err instanceof BodyError) {
+      return withCors(Response.json({ error: err.message }, { status: err.status }), context.request);
+    }
     const { status, message } = describeAiFailure(err, "Failed to clip recipe.");
     return withCors(Response.json({ error: message }, { status }), context.request);
   }

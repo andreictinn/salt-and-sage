@@ -52,3 +52,14 @@ export const RecipeContractV1Schema = z.object({
 });
 
 export type RecipeContractV1 = z.infer<typeof RecipeContractV1Schema>;
+
+const MAX_LIST_LENGTH = 200;
+
+/**
+ * True when any list is far longer than a real recipe's. Check before RecipeContractV1Schema, because
+ * Zod 3 can run out of memory on huge lists (GHSA-mrhx-c7xc-m3w5).
+ */
+export function hasOversizedList(candidate: unknown): boolean {
+  if (typeof candidate !== "object" || candidate === null) return false;
+  return Object.values(candidate).some((v) => Array.isArray(v) && v.length > MAX_LIST_LENGTH);
+}

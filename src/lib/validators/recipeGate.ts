@@ -1,4 +1,4 @@
-import { type RecipeContractV1, RecipeContractV1Schema } from "../../contracts/recipe.v1";
+import { type RecipeContractV1, RecipeContractV1Schema, hasOversizedList } from "../../contracts/recipe.v1";
 import { containsBannedSeafoodProtein } from "../costing/uk-supermarkets";
 
 /** Animal products that are unambiguous wherever they appear, including inside cooking steps. */
@@ -144,6 +144,9 @@ export function getDietaryErrors(recipe: RecipeContractV1, catalog: GateCatalog)
  */
 export function validateRecipePokaYoke(candidate: unknown, ctx: RecipeGateContext): RecipeGateResult {
   const errors: string[] = [];
+  if (hasOversizedList(candidate)) {
+    return { valid: false, errors: ["Schema: a list in this recipe is far too long."] };
+  }
   const parsed = RecipeContractV1Schema.safeParse(candidate);
   if (!parsed.success) {
     return {

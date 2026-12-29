@@ -1,4 +1,4 @@
-import { type RecipeContractV1, RecipeContractV1Schema } from "../../contracts/recipe.v1";
+import { type RecipeContractV1, RecipeContractV1Schema, hasOversizedList } from "../../contracts/recipe.v1";
 import type { HouseholdRecipeRecord } from "../../data/seedRecipes";
 import { UK_SUPERMARKETS } from "../costing/uk-supermarkets";
 import type { CookLogEntry, LineupEntry } from "./localDb";
@@ -36,7 +36,9 @@ export function splitUsableRecipes(items: readonly unknown[]): {
   const setAside: QuarantinedItem[] = [];
   for (const item of items) {
     const rec = asObject(item);
-    const contract = RecipeContractV1Schema.safeParse(rec.contract);
+    const contract = RecipeContractV1Schema.safeParse(
+      hasOversizedList(rec.contract) ? undefined : rec.contract,
+    );
     if (!contract.success) {
       const title = asObject(rec.contract).title;
       const issue = contract.error.issues[0];
