@@ -1,19 +1,18 @@
 import type { HouseholdRecipeRecord } from "../data/seedRecipes";
 import { UK_SUPERMARKETS } from "../lib/costing/uk-supermarkets";
+import type { PersonAverage } from "../lib/nutrition/mealNutrition";
 import { type StatsHorizon, getCookedLabel } from "../lib/stats/periodWindow";
 import type { CookLogEntry } from "../lib/storage/localDb";
+
+import { NutritionSummary } from "./NutritionPanels";
 
 export interface StatsSummaryView {
   portions: number;
   spendGbp: number;
   avgPortionGbp: number;
   savedVsTakeawayGbp: number;
-  avgKcal: number;
-  avgProtein: number;
-  avgFibre: number;
-  avgSalt: number;
-  plantCount: number;
-  plantList: string[];
+  nutrition: { andrei: PersonAverage | null; partner: PersonAverage | null };
+  weeklyPlants: number;
 }
 
 export interface StatsTabProps {
@@ -86,7 +85,7 @@ export function StatsTab({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="ks-card p-3.5">
           <div className="text-xs ks-muted">Portions Prepped</div>
           <div className="text-2xl font-bold mt-1">{statsSummary.portions}</div>
@@ -103,17 +102,13 @@ export function StatsTab({
           </div>
         </div>
         <div className="ks-card p-3.5">
-          <div className="text-xs ks-muted">Avg Protein &amp; Salt</div>
-          <div className="text-2xl font-bold mt-1">
-            {statsSummary.avgProtein}g{" "}
-            <span className="text-xs font-normal ks-muted">/ {statsSummary.avgSalt}g salt</span>
-          </div>
-        </div>
-        <div className="ks-card p-3.5">
-          <div className="text-xs ks-muted">Unique Plants</div>
-          <div className="text-2xl font-bold mt-1">{statsSummary.plantCount} / 30</div>
+          <div className="text-xs ks-muted">Different plants, last 7 days</div>
+          <div className="text-2xl font-bold mt-1">{statsSummary.weeklyPlants}</div>
+          <div className="text-xs ks-muted">30 is a variety goal, not medical advice</div>
         </div>
       </div>
+
+      <NutritionSummary {...statsSummary.nutrition} periodLabel={activePeriodLabel} />
 
       {/* Period Cook Log Breakdown */}
       <div className="ks-card p-4 space-y-2.5">

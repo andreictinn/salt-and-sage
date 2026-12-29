@@ -86,9 +86,10 @@ export function PitchTab({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {pinnedWidgets.includes("streak_plants") && (
             <div className="ks-card p-3.5 space-y-1">
-              <div className="text-xs font-bold">🌱 30-Plants &amp; Streak</div>
+              <div className="text-xs font-bold">🌱 Plant variety, last 7 days</div>
               <div className="text-xl font-bold">
-                {statsPlantCount} <span className="text-xs font-normal ks-muted">/ 30 unique plants</span>
+                {statsPlantCount}{" "}
+                <span className="text-xs font-normal ks-muted">different plants (30 is a variety goal)</span>
               </div>
               <div className="text-xs ks-muted">
                 🍳 {filteredLogsCount} cook{filteredLogsCount === 1 ? "" : "s"} · {statsPortions} portions (

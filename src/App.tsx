@@ -44,6 +44,7 @@ import {
   syncNativeStatusBarTheme,
 } from "./lib/native/androidBridge";
 import { getCooldownStatus } from "./lib/nutrition/cofid";
+import { averageByPerson, countPlants } from "./lib/nutrition/mealNutrition";
 import { calculateHouseholdRecipeBreakdown } from "./lib/nutrition/splitPanMath";
 import {
   type PairwiseDuelSession,
@@ -175,7 +176,7 @@ const DINERS_LABELS: Record<DinersMode, { pill: string; short: string }> = {
 };
 
 const HOME_WIDGETS = [
-  { id: "streak_plants", label: "🌱 30-Plants & Prep Streak" },
+  { id: "streak_plants", label: "🌱 Plant variety this week" },
   { id: "budget_pulse", label: "💷 Supermarket Till Pulse" },
   { id: "comeback_gem", label: "🔁 >30d Comeback Gem" },
 ] as const;
@@ -1167,28 +1168,11 @@ export function App() {
   const statsSummary = useMemo(() => {
     let portions = 0;
     let spendGbp = 0;
-    let totalKcal = 0;
-    let totalProtein = 0;
-    let totalFibre = 0;
-    let totalSalt = 0;
-    const plants = new Set<string>();
-
+    const recipesById = new Map(recipes.map((r) => [r.contract.id, r.contract]));
     for (const log of filteredLogs) {
-      const rec = recipes.find((r) => r.contract.id === log.recipeId);
-      if (!rec) continue;
-      const calc = calculateHouseholdRecipeBreakdown(
-        rec.contract,
-        UK_COFID_CATALOG,
-        log.portions,
-        log.supermarket,
-      );
+      if (!recipesById.has(log.recipeId)) continue;
       portions += log.portions;
       spendGbp += log.portionGbp * log.portions;
-      totalKcal += calc.primaryPerPortion.kcal * log.portions;
-      totalProtein += calc.primaryPerPortion.proteinGrams * log.portions;
-      totalFibre += calc.primaryPerPortion.fibreGrams * log.portions;
-      totalSalt += calc.primaryPerPortion.saltGrams * log.portions;
-      for (const p of calc.uniquePlants) plants.add(p);
     }
 
     const denom = Math.max(1, portions);
@@ -1197,14 +1181,11 @@ export function App() {
       spendGbp: +spendGbp.toFixed(2),
       avgPortionGbp: portions > 0 ? +(spendGbp / denom).toFixed(2) : 0,
       savedVsTakeawayGbp: calculateTakeawaySavingsGbp(portions, spendGbp),
-      avgKcal: portions > 0 ? Math.round(totalKcal / denom) : 0,
-      avgProtein: portions > 0 ? Math.round(totalProtein / denom) : 0,
-      avgFibre: portions > 0 ? +(totalFibre / denom).toFixed(1) : 0,
-      avgSalt: portions > 0 ? +(totalSalt / denom).toFixed(2) : 0,
-      plantCount: plants.size,
-      plantList: Array.from(plants),
+      nutrition: averageByPerson(filteredLogs, recipesById, UK_COFID_CATALOG),
+      // Always the last 7 days, whichever period is on screen
+      weeklyPlants: countPlants(filterLogsByPeriod(cookLogs, "week", 0), recipesById, UK_COFID_CATALOG),
     };
-  }, [filteredLogs, recipes]);
+  }, [filteredLogs, cookLogs, recipes]);
 
   const activeStore = UK_SUPERMARKETS[supermarket];
   const neededExtrasCount = shoppingBasket.scaledExtras.filter(
@@ -1592,7 +1573,7 @@ export function App() {
         {activeTab === "pitch" && (
           <PitchTab
             pinnedWidgets={pinnedWidgets}
-            statsPlantCount={statsSummary.plantCount}
+            statsPlantCount={statsSummary.weeklyPlants}
             filteredLogsCount={filteredLogs.length}
             statsPortions={statsSummary.portions}
             activePeriodLabel={activePeriodLabel}
@@ -1682,6 +1663,7 @@ export function App() {
             cookDetailMode={cookDetailMode}
             miseChecked={miseChecked}
             recentLog={currentLeftovers.find((l) => l.recipeId === activeCookRecord.contract.id)}
+            supermarket={supermarket}
             keepScreenOn={keepScreenOn}
             kitchen={kitchen}
             dinersPillLabel={DINERS_LABELS[activeCookRecord.contract.dinersMode].pill}

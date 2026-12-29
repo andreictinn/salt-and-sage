@@ -4,8 +4,10 @@ import type { UkCatalogItem } from "../data/cofidUkCatalog";
 import type { HouseholdRecipeRecord } from "../data/seedRecipes";
 import { MAX_TIMER_MINUTES, findStepTimer, formatTimer, secondsLeft } from "../lib/cooking/timers";
 import type { KitchenTimers } from "../lib/cooking/useKitchenTimers";
+import type { UkSupermarketId } from "../lib/costing/uk-supermarkets";
 import type { CookLogEntry } from "../lib/storage/localDb";
 import { LeftoversCard } from "./LeftoversCard";
+import { RecipeNutrition } from "./NutritionPanels";
 import { StepTokenText } from "./StepTokenText";
 
 interface CookTabProps {
@@ -17,6 +19,7 @@ interface CookTabProps {
   miseChecked: Record<string, boolean>;
   /** The latest time this recipe was cooked, if its leftovers could still be around. */
   recentLog: CookLogEntry | undefined;
+  supermarket: UkSupermarketId;
   keepScreenOn: boolean;
   kitchen: KitchenTimers;
   dinersPillLabel: string;
@@ -37,6 +40,7 @@ export function CookTab({
   cookDetailMode,
   miseChecked,
   recentLog,
+  supermarket,
   keepScreenOn,
   kitchen,
   dinersPillLabel,
@@ -156,6 +160,12 @@ export function CookTab({
               <strong>Reheat:</strong> {activeCookRecord.contract.reheatInstructions}
             </div>
           </div>
+          <RecipeNutrition
+            recipe={activeCookRecord.contract}
+            portions={targetPortions}
+            catalog={catalog}
+            supermarket={supermarket}
+          />
           <LeftoversCard
             key={`${recipeId}_${leftoverPortions}`}
             recipe={activeCookRecord.contract}
