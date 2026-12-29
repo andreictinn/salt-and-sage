@@ -2,6 +2,13 @@ import Dexie, { type Table } from "dexie";
 import type { DinersMode } from "../../contracts/recipe.v1";
 import type { HouseholdRecipeRecord } from "../../data/seedRecipes";
 import type { UkSupermarketId } from "../costing/uk-supermarkets";
+import {
+  type QuarantinedItem,
+  keepUsableLineup,
+  mergeSetAside,
+  splitUsableMeals,
+  splitUsableRecipes,
+} from "./quarantine";
 
 export type StudioThemeId =
   | "manchester_botanical"
@@ -85,11 +92,17 @@ export interface KvStore {
 export type LoadResult =
   | { status: "empty" }
   | { status: "failed"; reason: string }
-  | { status: "loaded"; state: Partial<PersistedHouseholdState>; rawJson: string };
+  | {
+      status: "loaded";
+      state: Partial<PersistedHouseholdState>;
+      rawJson: string;
+      setAside: QuarantinedItem[];
+    };
 
 const STATE_SNAPSHOT_KEY = "household_state_v2";
 const LAST_GOOD_COPY_KEY = "household_state_last_good";
 const UNREADABLE_COPY_KEY = "household_state_unreadable";
+const SET_ASIDE_KEY = "quarantined_items";
 
 class SaltAndSageDexie extends Dexie {
   outbox!: Table<OutboxMutation, string>;
@@ -167,6 +180,7 @@ export async function loadPersistedHouseholdState(store: KvStore = offlineDb.kv)
 
     if (Array.isArray(parsed.recipes)) {
       parsed.recipes = parsed.recipes.map((rec) => {
+        if (!isPlainObject(rec)) return rec;
         const legacy = rec as HouseholdRecipeRecord & { lastCookedDaysAgo?: number | null };
         if (legacy.lastCookedAt === undefined) {
           const lastCookedAt =
@@ -180,8 +194,9 @@ export async function loadPersistedHouseholdState(store: KvStore = offlineDb.kv)
 
     if (Array.isArray(parsed.cookLogs)) {
       parsed.cookLogs = parsed.cookLogs.map((log) => {
+        if (!isPlainObject(log)) return log;
         const legacy = log as CookLogEntry & { daysAgo?: number };
-        if (typeof legacy.cookedAt !== "number") {
+        if (legacy.cookedAt === undefined) {
           const cookedAt = typeof legacy.daysAgo === "number" ? refMs - legacy.daysAgo * dayMs : refMs;
           const { daysAgo: _drop, ...rest } = legacy;
           return { ...rest, cookedAt };
@@ -190,10 +205,39 @@ export async function loadPersistedHouseholdState(store: KvStore = offlineDb.kv)
       });
     }
 
-    return { status: "loaded", state: parsed, rawJson: row.valueJson };
+    const setAside: QuarantinedItem[] = [];
+    if (parsed.recipes) {
+      const split = splitUsableRecipes(parsed.recipes);
+      parsed.recipes = split.usable;
+      setAside.push(...split.setAside);
+    }
+    if (parsed.cookLogs) {
+      const split = splitUsableMeals(parsed.cookLogs);
+      parsed.cookLogs = split.usable;
+      setAside.push(...split.setAside);
+    }
+    if (parsed.lineup) parsed.lineup = keepUsableLineup(parsed.lineup);
+
+    // Must succeed before the app runs: the next save would drop these records from the main data.
+    if (setAside.length > 0) await storeSetAside(setAside, store);
+    return { status: "loaded", state: parsed, rawJson: row.valueJson, setAside: await readSetAside(store) };
   } catch (err) {
     return { status: "failed", reason: err instanceof Error ? err.message : "Unknown storage error" };
   }
+}
+
+export async function readSetAside(store: KvStore = offlineDb.kv): Promise<QuarantinedItem[]> {
+  const row = await store.get(SET_ASIDE_KEY);
+  return row ? (JSON.parse(row.valueJson) as QuarantinedItem[]) : [];
+}
+
+export async function storeSetAside(
+  items: readonly QuarantinedItem[],
+  store: KvStore = offlineDb.kv,
+): Promise<QuarantinedItem[]> {
+  const merged = mergeSetAside(await readSetAside(store), items);
+  await store.put({ key: SET_ASIDE_KEY, valueJson: JSON.stringify(merged), updatedAt: Date.now() });
+  return merged;
 }
 
 /** Returns false when the save failed, so the app can tell the user instead of losing work silently. */

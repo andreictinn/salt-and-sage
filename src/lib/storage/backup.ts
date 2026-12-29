@@ -4,6 +4,7 @@ import {
   offlineDb,
   parseHouseholdState,
   readRawSavedState,
+  readSetAside,
   replaceSavedState,
 } from "./localDb";
 
@@ -48,6 +49,7 @@ export async function buildBackupFromStorage(
     backupVersion: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     unsyncedChanges: await readOutbox().catch(() => []),
+    setAside: await readSetAside(store).catch(() => []),
   };
   if (raw !== null) {
     try {

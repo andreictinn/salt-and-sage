@@ -68,7 +68,9 @@ import {
   removeFromOutbox,
   saveLastGoodCopy,
   savePersistedHouseholdState,
+  storeSetAside,
 } from "./lib/storage/localDb";
+import { type QuarantinedItem, splitUsableMeals, splitUsableRecipes } from "./lib/storage/quarantine";
 import { removeSampleLogs, removeSampleRatings } from "./lib/storage/sampleData";
 import { getDietaryErrors } from "./lib/validators/recipeGate";
 
@@ -188,6 +190,10 @@ function keepKnownWidgets(ids: readonly string[]): string[] {
   return ids.filter((id) => HOME_WIDGETS.some((w) => w.id === id));
 }
 
+function isKnownSupermarket(id: unknown): id is UkSupermarketId {
+  return typeof id === "string" && Object.hasOwn(UK_SUPERMARKETS, id);
+}
+
 const UI_STORAGE_KEY = "salt_and_sage_studio_v1";
 const EDGE_STORAGE_KEY = "salt_and_sage_edge_v1";
 
@@ -223,6 +229,7 @@ export function App() {
   const [hydrated, setHydrated] = useState(false);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [setAsideItems, setSetAsideItems] = useState<QuarantinedItem[]>([]);
 
   const [themeId, setThemeId] = useState<StudioThemeId>(() => {
     try {
@@ -316,6 +323,7 @@ export function App() {
       if (loaded.status === "loaded") {
         const persisted = loaded.state;
         const { rawJson } = loaded;
+        setSetAsideItems(loaded.setAside);
         lastGoodTimer = window.setTimeout(() => void saveLastGoodCopy(rawJson), LAST_GOOD_COPY_DELAY_MS);
         if (persisted.recipes) {
           setRecipes(
@@ -338,8 +346,8 @@ export function App() {
           if (p.kitchenName) setKitchenName(p.kitchenName);
           if (p.chefAvatar) setChefAvatar(p.chefAvatar);
           if (p.cardDensity) setCardDensity(p.cardDensity);
-          if (p.supermarket) setSupermarket(p.supermarket);
-          if (p.pinnedWidgets) setPinnedWidgets(keepKnownWidgets(p.pinnedWidgets));
+          if (isKnownSupermarket(p.supermarket)) setSupermarket(p.supermarket);
+          if (Array.isArray(p.pinnedWidgets)) setPinnedWidgets(keepKnownWidgets(p.pinnedWidgets));
         }
       }
       if (pendingOutbox > 0) setOutboxCount(pendingOutbox);
@@ -898,12 +906,24 @@ export function App() {
     }
 
     const pulled = res.data;
-    const pulledLogs = removeSampleLogs(pulled.cookLogs);
+    const pulledRecipes = splitUsableRecipes(pulled.recipes);
+    const pulledMeals = splitUsableMeals(pulled.cookLogs);
+    const badItems = [...pulledRecipes.setAside, ...pulledMeals.setAside];
+    if (badItems.length > 0) {
+      const names = badItems.map((q) => `"${q.label}"`).join(", ");
+      try {
+        setSetAsideItems(await storeSetAside(badItems));
+      } catch {
+        // The server still has them, so nothing is lost if they can't be kept here too
+      }
+      notify(`⚠️ Skipped damaged items from the server: ${names}`);
+    }
+    const pulledLogs = removeSampleLogs(pulledMeals.usable);
     const knownLogs = Array.from(new Map([...cookLogs, ...pulledLogs].map((l) => [l.id, l])).values());
-    if (pulled.recipes.length > 0) {
+    if (pulledRecipes.usable.length > 0) {
       setRecipes((prev) => {
         const byId = new Map(prev.map((r) => [r.contract.id, r]));
-        for (const remote of pulled.recipes) {
+        for (const remote of pulledRecipes.usable) {
           const existing = byId.get(remote.contract.id);
           const base = existing ?? buildHouseholdRecipeRecord(remote.contract);
           byId.set(remote.contract.id, {
@@ -949,12 +969,12 @@ export function App() {
       if (p.kitchenName) setKitchenName(p.kitchenName);
       if (p.chefAvatar) setChefAvatar(p.chefAvatar);
       if (p.cardDensity) setCardDensity(p.cardDensity);
-      if (p.supermarket) setSupermarket(p.supermarket);
+      if (isKnownSupermarket(p.supermarket)) setSupermarket(p.supermarket);
       if (p.pinnedWidgets) setPinnedWidgets(keepKnownWidgets(p.pinnedWidgets));
     }
 
-    const summary = `⬇️ Pulled ${pulled.recipes.length} recipes & ${pulledLogs.length} logs from Turso!`;
-    const dietaryWarning = describeDietaryProblems(pulled.recipes.map((r) => r.contract));
+    const summary = `⬇️ Pulled ${pulledRecipes.usable.length} recipes & ${pulledLogs.length} logs from Turso!`;
+    const dietaryWarning = describeDietaryProblems(pulledRecipes.usable.map((r) => r.contract));
     setEdgeSyncFeedback({ tone: dietaryWarning ? "err" : "ok", text: summary + dietaryWarning });
     notify(summary);
   };
@@ -1729,6 +1749,7 @@ export function App() {
             onSyncNow={() => void handleSyncNow()}
             onPullFromEdge={() => void handlePullFromEdge()}
             onResetLocalData={() => void resetLocalDemoData()}
+            setAsideItems={setAsideItems}
             notify={notify}
           />
         )}

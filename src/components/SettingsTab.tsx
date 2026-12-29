@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { EdgeLlmProvider } from "../lib/api/edgeClient";
+import type { QuarantinedItem } from "../lib/storage/quarantine";
 import { BackupControls } from "./BackupControls";
 
 interface SettingsTabProps {
@@ -17,6 +18,7 @@ interface SettingsTabProps {
   onSyncNow: () => void;
   onPullFromEdge: () => void;
   onResetLocalData: () => void;
+  setAsideItems: readonly QuarantinedItem[];
   notify: (message: string) => void;
 }
 
@@ -35,6 +37,7 @@ export function SettingsTab({
   onSyncNow,
   onPullFromEdge,
   onResetLocalData,
+  setAsideItems,
   notify,
 }: SettingsTabProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -101,6 +104,20 @@ export function SettingsTab({
         </div>
 
         <BackupControls notify={notify} />
+
+        {setAsideItems.length > 0 && (
+          <div className="p-3.5 rounded-xl text-xs space-y-1 bg-amber-500/15 border border-amber-500/50">
+            <div className="font-bold">⚠️ Set aside because they're damaged ({setAsideItems.length})</div>
+            <p>These aren't shown in the app, but they are kept and included in your backup file.</p>
+            <ul className="list-disc pl-4">
+              {setAsideItems.map((q) => (
+                <li key={JSON.stringify(q.raw)}>
+                  <strong>{q.label}</strong> ({q.reason})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <div className="ks-card p-4 space-y-3">
