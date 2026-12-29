@@ -157,10 +157,11 @@ export function buildManualRecipeContract(
     dinersMode: draft.dinersMode,
     sourceType: "web_curated",
     isBatchFriendly: draft.isBatchFriendly,
-    fridgeLifeDays: draft.isBatchFriendly ? 4 : 2,
+    fridgeLifeDays: 2,
     freezerFriendly: draft.isBatchFriendly,
     batchKeepSeparateNote: "Keep fresh herbs, lime wedges, and crispy toppings separate until serving.",
-    reheatInstructions: "Reheat until piping hot (75°C+) with a splash of water to loosen any sauce.",
+    reheatInstructions:
+      "Reheat until steaming hot all the way through, with a splash of water to loosen any sauce.",
     prepTimeMins: Math.min(360, Math.max(5, Math.round(draft.prepTimeMins))),
     defaultPortions: Math.min(12, Math.max(1, Math.round(draft.defaultPortions))),
     equipment: [],

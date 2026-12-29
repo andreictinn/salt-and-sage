@@ -19,4 +19,4 @@
 ## 2. Palate & Meal-Prep Preferences
 - **Flavour Signature:** High umami, punchy citrus/acid brightness (fresh lime/lemon, quick pickles) cutting through savoury glazes, medium-to-bold chilli warmth, and crisp textural contrast.
 - **Discovery vs Rotation:** ~75% new culinary exploration, ~25% proven favourites (>30 days since last cooked).
-- **Batch Engineering:** Sunday batch meals must hold 3–4 days in the fridge without going soggy; crunchy toppings, herbs, citrus wedges, and cold dressings are always packed separately.
+- **Batch Engineering:** Plan batch meals for at most 2 days in the fridge and freeze the rest on the day of cooking. Cooked rice keeps 1 day only, so cook it fresh after that. Choose dishes that hold their texture when chilled or frozen; always pack crunchy toppings, nuts, herbs, citrus wedges, yoghurt, and cold dressings separately.

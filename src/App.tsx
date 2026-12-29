@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { AddRecipeModal } from "./components/AddRecipeModal";
 import { CookTab } from "./components/CookTab";
 import { CookbookTab } from "./components/CookbookTab";
+import { LeftoversCard } from "./components/LeftoversCard";
 import { PairwiseDuelModal } from "./components/PairwiseDuelModal";
 import { PitchTab } from "./components/PitchTab";
 import { RatingModal } from "./components/RatingModal";
@@ -25,6 +26,7 @@ import {
   syncHouseholdViaEdge,
   toSyncRecipe,
 } from "./lib/api/edgeClient";
+import { isLeftoverPlanCurrent } from "./lib/cooking/leftovers";
 import { useKitchenTimers } from "./lib/cooking/useKitchenTimers";
 import {
   UK_SUPERMARKETS,
@@ -1130,7 +1132,7 @@ export function App() {
       const queued = await enqueueOfflineMutation("cook_log", newLog);
       setOutboxCount((c) => Math.max(queued, c + 1));
     }
-    notify(`🎉 Logged "${rec.contract.title}"! 30-day repeat cooldown started.`);
+    notify(`🎉 Logged "${rec.contract.title}"! Your leftovers plan is on the Pitch and Cook tabs.`);
     startPairwiseDuelForRecipe(rec.contract.id, ratingTier, updatedAfterLog);
   };
 
@@ -1142,6 +1144,12 @@ export function App() {
   const activeCookLineupEntry = lineup.find((l) => l.recipeId === activeCookRecord.contract.id);
   const activeCookPortions = activeCookLineupEntry?.portions ?? activeCookRecord.contract.defaultPortions;
   const activeStepIndex = Math.min(activeCookStep, activeCookRecord.contract.steps.length - 1);
+
+  // Newest first, one per recipe, only while the food could still be in the fridge
+  const currentLeftovers = cookLogs
+    .filter((l) => isLeftoverPlanCurrent(l.cookedAt, Date.now()))
+    .sort((a, b) => b.cookedAt - a.cookedAt)
+    .filter((l, i, all) => all.findIndex((other) => other.recipeId === l.recipeId) === i);
 
   // Filtered Stats by Day / Week / Month / All-Time Totals + ◀ Older / Newer ▶ period stepping
   const filteredLogs = useMemo(
@@ -1523,6 +1531,20 @@ export function App() {
           </div>
         )}
 
+        {activeTab === "pitch" &&
+          currentLeftovers.map((log) => {
+            const rec = recipes.find((r) => r.contract.id === log.recipeId);
+            return rec ? (
+              <LeftoversCard
+                key={log.id}
+                recipe={rec.contract}
+                portions={log.portions}
+                cookedAt={log.cookedAt}
+                showTitle
+              />
+            ) : null;
+          })}
+
         {/* Android Share-Sheet Clip Banner */}
         {sharedClip && (
           <div className="ks-card p-3.5 flex flex-wrap items-center justify-between gap-2 border-2 border-[var(--ks-accent)]">
@@ -1653,6 +1675,7 @@ export function App() {
             activeStepIndex={activeStepIndex}
             cookDetailMode={cookDetailMode}
             miseChecked={miseChecked}
+            recentLog={currentLeftovers.find((l) => l.recipeId === activeCookRecord.contract.id)}
             keepScreenOn={keepScreenOn}
             kitchen={kitchen}
             dinersPillLabel={DINERS_LABELS[activeCookRecord.contract.dinersMode].pill}

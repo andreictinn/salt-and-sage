@@ -12,7 +12,7 @@ const TWEAK_CHIPS = [
   "Make 1.5x sauce",
   "Extra fresh lime",
   "Boost chilli heat",
-  "Even better on Day 3",
+  "Even better the next day",
 ] as const;
 
 interface RatingModalProps {

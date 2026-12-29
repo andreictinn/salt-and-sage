@@ -4,6 +4,8 @@ import type { UkCatalogItem } from "../data/cofidUkCatalog";
 import type { HouseholdRecipeRecord } from "../data/seedRecipes";
 import { MAX_TIMER_MINUTES, findStepTimer, formatTimer, secondsLeft } from "../lib/cooking/timers";
 import type { KitchenTimers } from "../lib/cooking/useKitchenTimers";
+import type { CookLogEntry } from "../lib/storage/localDb";
+import { LeftoversCard } from "./LeftoversCard";
 import { StepTokenText } from "./StepTokenText";
 
 interface CookTabProps {
@@ -13,6 +15,8 @@ interface CookTabProps {
   activeStepIndex: number;
   cookDetailMode: "detailed" | "recap";
   miseChecked: Record<string, boolean>;
+  /** The latest time this recipe was cooked, if its leftovers could still be around. */
+  recentLog: CookLogEntry | undefined;
   keepScreenOn: boolean;
   kitchen: KitchenTimers;
   dinersPillLabel: string;
@@ -32,6 +36,7 @@ export function CookTab({
   activeStepIndex,
   cookDetailMode,
   miseChecked,
+  recentLog,
   keepScreenOn,
   kitchen,
   dinersPillLabel,
@@ -43,6 +48,7 @@ export function CookTab({
   onStepChange,
   onOpenRatingModal,
 }: CookTabProps) {
+  const leftoverPortions = recentLog?.portions ?? targetPortions;
   const [quickLabel, setQuickLabel] = useState("");
   const [quickMinutes, setQuickMinutes] = useState("");
   const currentStep = activeCookRecord.contract.steps[activeStepIndex] ?? activeCookRecord.contract.steps[0];
@@ -150,6 +156,12 @@ export function CookTab({
               <strong>Reheat:</strong> {activeCookRecord.contract.reheatInstructions}
             </div>
           </div>
+          <LeftoversCard
+            key={`${recipeId}_${leftoverPortions}`}
+            recipe={activeCookRecord.contract}
+            portions={leftoverPortions}
+            cookedAt={recentLog?.cookedAt ?? null}
+          />
         </div>
 
         <div className="md:col-span-7 ks-card p-5 flex flex-col justify-between space-y-4">
