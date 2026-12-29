@@ -18,6 +18,7 @@ import {
   extractOutboxSyncPayload,
   generateDishViaEdge,
   isEdgeArmed,
+  isUsableEdgeUrl,
   pullHouseholdViaEdge,
   syncHouseholdViaEdge,
 } from "./lib/api/edgeClient";
@@ -197,8 +198,9 @@ function loadEdgePrefs(): { apiBaseUrl: string; syncToken: string; provider: Edg
         syncToken?: string;
         provider?: EdgeLlmProvider;
       };
+      const savedUrl = parsed.apiBaseUrl?.trim() ?? "";
       return {
-        apiBaseUrl: parsed.apiBaseUrl?.trim() || DEFAULT_EDGE_BASE_URL,
+        apiBaseUrl: isUsableEdgeUrl(savedUrl) ? savedUrl : DEFAULT_EDGE_BASE_URL,
         syncToken: parsed.syncToken ?? "",
         provider: parsed.provider ?? "gemini",
       };

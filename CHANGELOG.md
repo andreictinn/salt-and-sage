@@ -4,6 +4,7 @@ All notable changes to **Salt & Sage** follow [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 ### Fixed
+- **False "Synced" message:** sync, pull and AI recipes now fail with a clear message, and keep unsent changes, unless the server gives a real reply. A saved Edge URL that isn't a web address is replaced with the default when the app starts.
 - **Weekly loop:** adding a recipe to the week clears its old shopping and prep ticks, and `🧺 Start a new shop` clears the rest while keeping cupboard staples. Finishing a meal clears its prep ticks.
 - **Kitchen timer:** keeps running and stays visible when you move to another step or recipe.
 - **Sample data:** made-up cooked meals, ratings and the Garmin preview card are gone, and are removed from data already saved on a device or pulled from Turso. Real meals and ratings are kept.

@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { withCors } from "../../../functions/api/_auth";
 import { SEED_HOUSEHOLD_RECIPES } from "../../data/seedRecipes";
 import {
+  clipRecipeViaEdge,
   extractOutboxSyncPayload,
   generateDishViaEdge,
+  isUsableEdgeUrl,
   pullHouseholdViaEdge,
   resolveEdgeEndpoint,
   syncHouseholdViaEdge,
@@ -117,6 +119,47 @@ describe("Edge Client & Capacitor CORS", () => {
       mockFetch as unknown as typeof fetch,
     );
     expect(syncRes).toEqual({ ok: true, data: { ok: true, syncedAt: 999 } });
+  });
+
+  it("only accepts full web addresses as the Edge URL", () => {
+    expect(isUsableEdgeUrl(" https://salt-and-sage.pages.dev/ ")).toBe(true);
+    expect(isUsableEdgeUrl("http://localhost:8788")).toBe(true);
+    for (const bad of [
+      "",
+      "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE",
+      "salt-and-sage.pages.dev",
+      "javascript:alert(1)",
+    ]) {
+      expect(isUsableEdgeUrl(bad)).toBe(false);
+    }
+  });
+
+  it("refuses to send anything when the Edge URL is not a web address", async () => {
+    const mockFetch = vi.fn();
+    const res = await syncHouseholdViaEdge(
+      { apiBaseUrl: "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE", syncToken: "tok", provider: "gemini" },
+      {},
+      mockFetch as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(false);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a web page", "<!DOCTYPE html><html></html>"],
+    ["an empty object", "{}"],
+    ["null", "null"],
+    ["ok without the expected data", JSON.stringify({ ok: true })],
+  ])("never reports success when a 200 reply is %s", async (_label, body) => {
+    const config = { apiBaseUrl: "https://example.com", syncToken: "tok", provider: "gemini" } as const;
+    const reply = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+    const results = await Promise.all([
+      syncHouseholdViaEdge(config, {}, reply),
+      pullHouseholdViaEdge(config, reply),
+      generateDishViaEdge(config, { dinersMode: "just_me", cravingPrompt: "x" }, reply),
+      clipRecipeViaEdge(config, { rawText: "x", dinersMode: "just_me" }, reply),
+    ]);
+    expect(results.map((r) => r.ok)).toEqual([false, false, false, false]);
   });
 
   it("adds CORS headers for Capacitor and GitHub Pages origins only", () => {

@@ -33,6 +33,19 @@ export function resolveEdgeEndpoint(apiBaseUrl: string, path: `/api/${string}`):
   return `${trimmed}${path}`;
 }
 
+/**
+ * True for a full http(s) address. Anything else (such as a token pasted into the URL box) would be
+ * treated as a path inside the app itself, which answers every request with its own home page.
+ */
+export function isUsableEdgeUrl(apiBaseUrl: string): boolean {
+  try {
+    const { protocol } = new URL(apiBaseUrl.trim());
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function isEdgeArmed(config: Pick<EdgeConnectionConfig, "apiBaseUrl" | "syncToken">): boolean {
   if (!config.syncToken.trim()) return false;
   if (typeof window !== "undefined") {
@@ -66,6 +79,7 @@ async function requestEdgeJson<T>(
   config: EdgeConnectionConfig,
   method: "GET" | "POST",
   path: `/api/${string}`,
+  isExpectedReply: (json: Record<string, unknown>) => boolean,
   body?: Record<string, unknown>,
   fetchImpl: typeof fetch = fetch,
 ): Promise<EdgeResult<T>> {
@@ -86,6 +100,15 @@ async function requestEdgeJson<T>(
     };
   }
 
+  // An empty URL is fine here: on the website the API lives at the same address as the app.
+  if (config.apiBaseUrl.trim() && !isUsableEdgeUrl(config.apiBaseUrl)) {
+    return {
+      ok: false,
+      mode: "error",
+      message: "The Edge URL in Household & Sync isn't a web address. It should start with https://",
+    };
+  }
+
   try {
     const res = await fetchImpl(resolveEdgeEndpoint(config.apiBaseUrl, path), {
       method,
@@ -96,12 +119,20 @@ async function requestEdgeJson<T>(
       ...(method === "POST" && body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 
-    const json = (await res.json().catch(() => ({}))) as { error?: unknown } & T;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok) {
-      const errMsg = typeof json.error === "string" ? json.error : `Edge returned HTTP ${res.status}`;
+      const errMsg = typeof json?.error === "string" ? json.error : `Edge returned HTTP ${res.status}`;
       return { ok: false, mode: res.status === 503 ? "sandbox" : "error", message: errMsg };
     }
-    return { ok: true, data: json };
+    // A 200 alone proves nothing: a wrong address can answer with a web page.
+    if (!json || !isExpectedReply(json)) {
+      return {
+        ok: false,
+        mode: "error",
+        message: "No valid reply from the Salt & Sage server. Check the Edge URL in Household & Sync.",
+      };
+    }
+    return { ok: true, data: json as T };
   } catch (err) {
     return {
       ok: false,
@@ -109,6 +140,10 @@ async function requestEdgeJson<T>(
       message: err instanceof Error ? err.message : "Network request failed",
     };
   }
+}
+
+function hasRecipe(json: Record<string, unknown>): boolean {
+  return typeof json.recipe === "object" && json.recipe !== null;
 }
 
 export async function clipRecipeViaEdge(
@@ -120,6 +155,7 @@ export async function clipRecipeViaEdge(
     config,
     "POST",
     "/api/clip",
+    hasRecipe,
     {
       ...(params.url ? { url: params.url } : {}),
       ...(params.rawText ? { rawText: params.rawText } : {}),
@@ -139,6 +175,7 @@ export async function generateDishViaEdge(
     config,
     "POST",
     "/api/generate",
+    hasRecipe,
     {
       dinersMode: params.dinersMode,
       cravingPrompt: params.cravingPrompt,
@@ -156,6 +193,7 @@ export async function pullHouseholdViaEdge(
     config,
     "GET",
     "/api/sync",
+    (json) => json.ok === true && Array.isArray(json.recipes) && Array.isArray(json.cookLogs),
     undefined,
     fetchImpl,
   );
@@ -189,6 +227,7 @@ export async function syncHouseholdViaEdge(
     config,
     "POST",
     "/api/sync",
+    (json) => json.ok === true && typeof json.syncedAt === "number",
     params as Record<string, unknown>,
     fetchImpl,
   );
