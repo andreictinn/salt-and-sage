@@ -89,7 +89,6 @@ export async function onRequestPost(context: {
 
     const body = (await context.request.json()) as SyncPostBody;
     const now = Date.now();
-    const knownCofidIds = new Set(Object.keys(UK_COFID_CATALOG));
 
     if (body.recipes) {
       for (const item of body.recipes) {
@@ -97,9 +96,10 @@ export async function onRequestPost(context: {
         const contract = isWrapped ? (item as SyncRecipeInput).contract : item;
         const meta = isWrapped ? (item as SyncRecipeInput) : undefined;
         const check = validateRecipePokaYoke(contract, {
-          knownCofidIds,
+          catalog: UK_COFID_CATALOG,
           ownedEquipment: HOUSEHOLD_OWNED_EQUIPMENT,
           cooldownTitles: [],
+          skipDietary: true,
         });
         if (!check.valid) {
           return withCors(Response.json({ error: check.errors }, { status: 422 }), context.request);

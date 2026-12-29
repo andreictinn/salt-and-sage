@@ -12,7 +12,6 @@ import { calculateHouseholdRecipeBreakdown } from "./splitPanMath";
 
 describe("Split-Pan Household Nutrition, Costing & Seed Integrity", () => {
   it("validates 100% of SEED_HOUSEHOLD_RECIPES through the Poka-Yoke gate", () => {
-    const knownCofidIds = new Set(Object.keys(UK_COFID_CATALOG));
     const ownedEquipment = new Set([
       "air_fryer",
       "rice_cooker",
@@ -24,7 +23,7 @@ describe("Split-Pan Household Nutrition, Costing & Seed Integrity", () => {
 
     for (const item of SEED_HOUSEHOLD_RECIPES) {
       const result = validateRecipePokaYoke(item.contract, {
-        knownCofidIds,
+        catalog: UK_COFID_CATALOG,
         ownedEquipment,
         cooldownTitles: [],
       });

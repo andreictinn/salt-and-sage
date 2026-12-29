@@ -87,7 +87,7 @@ describe("Golden Evaluation Harness — Schema Sync, Prompt Files & Clipper Secu
     };
 
     const res = validateRecipePokaYoke(brokenDraft, {
-      knownCofidIds: new Set(Object.keys(UK_COFID_CATALOG)),
+      catalog: UK_COFID_CATALOG,
       ownedEquipment: new Set(["air_fryer"]),
       cooldownTitles: [],
     });

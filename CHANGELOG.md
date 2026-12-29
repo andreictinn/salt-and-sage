@@ -2,6 +2,14 @@
 
 All notable changes to **Salt & Sage** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conventional Commits.
 
+## [Unreleased]
+### Fixed
+- **Food checks (`src/lib/validators/recipeGate.ts`):** vegan rules now use the catalogue's `isVegan` label (eggs were passing as vegan), cover the vegan half of Split-Pan recipes, and read the prep and steps of 100% vegan recipes. The seafood ban catches plurals and more species.
+- **Equipment:** recipes using the hob, fan oven, microwave or wok are no longer rejected.
+
+### Changed
+- `/api/sync` no longer rejects already-saved recipes over food rules; the app names them after a push or pull instead.
+
 ## [0.2.0] - 2026-12-24
 ### Added
 - **Unified `+ Add Recipe` & Weekly Slot-Swap Workflow (`src/components/AddRecipeModal.tsx`, `src/lib/recipes/recipeIntake.ts`):**

@@ -65,7 +65,7 @@ export async function onRequestPost(context: {
       }),
       recipeJsonSchema: recipeJsonSchema as Record<string, unknown>,
       gateContext: {
-        knownCofidIds: new Set(Object.keys(UK_COFID_CATALOG)),
+        catalog: UK_COFID_CATALOG,
         ownedEquipment: HOUSEHOLD_OWNED_EQUIPMENT,
         cooldownTitles,
       },

@@ -177,7 +177,7 @@ export function validateManualRecipeDraft(
 ): { ok: true; contract: RecipeContractV1 } | { ok: false; errors: string[] } {
   const contract = buildManualRecipeContract(draft, catalog);
   const gate = validateRecipePokaYoke(contract, {
-    knownCofidIds: new Set(Object.keys(catalog)),
+    catalog,
     ownedEquipment: HOUSEHOLD_OWNED_EQUIPMENT,
     cooldownTitles,
   });

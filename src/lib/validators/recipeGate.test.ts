@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { validateRecipePokaYoke, wrapUntrustedRecipeWebContent } from "./recipeGate";
 
 const BASE_CTX = {
-  knownCofidIds: new Set([
-    "chicken_thigh",
-    "tofu_firm",
-    "jasmine_rice",
-    "curry_paste_shrimp",
-    "curry_paste_vegan",
-    "coconut_milk",
-  ]),
+  catalog: {
+    chicken_thigh: { isVegan: false },
+    tofu_firm: { isVegan: true },
+    jasmine_rice: { isVegan: true },
+    curry_paste_shrimp: { isVegan: false },
+    curry_paste_vegan: { isVegan: true },
+    coconut_milk: { isVegan: true },
+  },
   ownedEquipment: new Set(["air_fryer", "rice_cooker", "cast_iron"]),
   cooldownTitles: ["Sticky Gochujang & Lime Crispy Beef Bowls"],
 };

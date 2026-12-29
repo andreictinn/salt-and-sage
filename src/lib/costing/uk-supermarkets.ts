@@ -54,7 +54,11 @@ export const UK_SUPERMARKETS: Record<UkSupermarketId, SupermarketProfile> = {
  * and only substituted with vegan equivalents when dinersMode includes the vegan partner!
  */
 const BANNED_SEAFOOD_PROTEIN_PATTERN =
-  /\b(salmon|prawn|prawns|king\s*prawn|cod|haddock|tuna|mackerel|sea\s*bass|trout|sardine|crab|lobster|mussel|clam|squid|calamari|octopus|scallop|shellfish|seafood|fish\s*fillet|white\s*fish|smoked\s*fish|anchovy\s*fillet)\b/i;
+  /\b(?:salmon|prawns?|shrimps?|cod|haddock|tuna|mackerel|sea\s*bass|sea\s*bream|trout|sardines?|pilchards?|herrings?|kippers?|basa|pollock|hake|halibut|monkfish|plaice|tilapia|swordfish|(?:lemon|dover)\s*sole|crabs?|crabmeat|lobsters?|langoustines?|crayfish|mussels?|clams?|cockles?|oysters?|squid|calamari|octopus|scallops?|shellfish|seafood|anchov(?:y|ies)|fish(?:cakes?|fingers?)?)\b/i;
+
+/** Condiments allowed in 'just_me' mode, plus everyday phrases that only sound like seafood. */
+const ALLOWED_SEAFOOD_PHRASES =
+  /\b(?:fish[\s-]*sauce|fish[\s-]*stock|oyster[\s-]*sauce|shrimp[\s-]*paste|fish\s+(?:it\s+|them\s+)?out|anchovy\s*(?:paste|sauce|essence|extract)|oyster\s*mushrooms?|fish[\s-]*fragrant|fish\s*slice|no\s+(?:fish|seafood|shellfish)|contains?\s+(?:traces?\s+of\s+)?(?:fish|shrimps?|anchov(?:y|ies)))\b|\b(?:worcestershire(?:\s*sauce)?|curry\s*paste)(?:\s*\([^)]*\))?/gi;
 
 const VEGAN_SAUCE_SWAP_RULES: Array<{ pattern: RegExp; veganSubstitute: string }> = [
   {
@@ -68,12 +72,7 @@ const VEGAN_SAUCE_SWAP_RULES: Array<{ pattern: RegExp; veganSubstitute: string }
 
 export function containsBannedSeafoodProtein(rawText: string): boolean {
   // Explicitly allow "fish sauce", "oyster sauce", and "curry paste" while blocking actual fish/seafood proteins
-  const strippedAllowedSauces = rawText
-    .replace(/\bfish\s*sauce\b/gi, "")
-    .replace(/\boyster\s*sauce\b/gi, "")
-    .replace(/\bcurry\s*paste\b/gi, "")
-    .replace(/\bshrimp\s*paste\b/gi, "");
-  return BANNED_SEAFOOD_PROTEIN_PATTERN.test(strippedAllowedSauces);
+  return BANNED_SEAFOOD_PROTEIN_PATTERN.test(rawText.replace(ALLOWED_SEAFOOD_PHRASES, " "));
 }
 
 export function adaptIngredientForDiners(

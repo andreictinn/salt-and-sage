@@ -4,6 +4,7 @@
 - **Location:** Manchester, United Kingdom.
 - **Local Supermarkets:** `ALDI`, `Lidl`, `ASDA` (1.0x price anchor), `Tesco`, `M&S Food`.
 - **Owned Countertop Equipment:** Hob, Fan Oven (`°C fan`), Microwave (`800W`), Air Fryer, Rice Cooker, Wok / Cast-Iron Pan.
+- **`equipment` Keys:** Use only `hob`, `fan_oven`, `microwave`, `air_fryer`, `rice_cooker`, `wok`, `cast_iron` in the `equipment` list. Leave out basic cookware such as saucepans and baking trays.
 - **Diners Modes:**
   1. `just_me` (**Andrei — Solo Prep / Dinner**):
      - **Permanent Protein Lock:** Strictly NO whole fish, seafood, shellfish, prawns, salmon, tuna, cod, or anchovy fillets.

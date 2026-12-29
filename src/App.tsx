@@ -62,6 +62,7 @@ import {
   readOfflineOutbox,
   savePersistedHouseholdState,
 } from "./lib/storage/localDb";
+import { getDietaryErrors } from "./lib/validators/recipeGate";
 
 type ActiveTab = "pitch" | "shop" | "cook" | "cookbook" | "stats" | "settings";
 
@@ -167,6 +168,16 @@ const HOME_WIDGETS = [
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BOOT_NOW_MS = Date.now();
+
+/** Names saved recipes that break the current food rules, so syncing flags them instead of hiding them. */
+function describeDietaryProblems(contracts: readonly RecipeContractV1[]): string {
+  const titles = contracts
+    .filter((c) => getDietaryErrors(c, UK_COFID_CATALOG).length > 0)
+    .map((c) => `"${c.title}"`);
+  return titles.length > 0
+    ? ` ⚠️ Check before cooking, these break your food rules: ${titles.join(", ")}`
+    : "";
+}
 
 const INITIAL_LOGS: CookLogEntry[] = [
   {
@@ -823,7 +834,8 @@ export function App() {
       minute: "2-digit",
     });
     const summary = `☁️ Synced ${recipes.length} recipes, ${cookLogs.length} logs & ${mergedStates.length} shop states at ${timeLabel}`;
-    setEdgeSyncFeedback({ tone: "ok", text: summary });
+    const dietaryWarning = describeDietaryProblems(recipes.map((r) => r.contract));
+    setEdgeSyncFeedback({ tone: dietaryWarning ? "err" : "ok", text: summary + dietaryWarning });
     notify(summary);
   };
 
@@ -893,7 +905,8 @@ export function App() {
     }
 
     const summary = `⬇️ Pulled ${pulled.recipes.length} recipes & ${pulled.cookLogs.length} logs from Turso!`;
-    setEdgeSyncFeedback({ tone: "ok", text: summary });
+    const dietaryWarning = describeDietaryProblems(pulled.recipes.map((r) => r.contract));
+    setEdgeSyncFeedback({ tone: dietaryWarning ? "err" : "ok", text: summary + dietaryWarning });
     notify(summary);
   };
 
